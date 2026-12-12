@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1 — 2026-12-12
+
+- **Fixed:** on Windows displays scaled above 100% the launcher and the game no longer render at half resolution and get stretched — text and UI are sharp.
+- **Launcher:** "Same as the display" now takes the refresh rate of the mode currently enabled on the monitor instead of its fastest one, so a 120 Hz screen no longer offers 240 Hz; the game timer follows the real rate.
+
 ## 1.6 — 2026-12-12
 
 - **Graphics:** ambient occlusion (SSAO, HBAO, GTAO) is gone — the launcher option was removed and the picture again matches the iPad, with no corner shading on beams, railings and banners.

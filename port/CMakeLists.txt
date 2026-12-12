@@ -144,6 +144,8 @@ endif()
 if(WIN32)
     enable_language(RC)
     target_sources(medecomp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/win/medecomp.rc)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/win/medecomp.rc PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/win/medecomp.manifest)
 endif()
 target_compile_options(medecomp PRIVATE ${ARCH_FLAGS} -w)
 target_link_options(medecomp PRIVATE ${ARCH_FLAGS})

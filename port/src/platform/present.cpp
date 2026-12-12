@@ -594,13 +594,14 @@ void setResolutionSetting(int width, int height) {
 }
 
 int displayRefreshRate(int display) {
+    display = display < 0 ? 0 : display;
+    SDL_DisplayMode desktop;
+    if (SDL_GetDesktopDisplayMode(display, &desktop) == 0 && desktop.refresh_rate > 0) return desktop.refresh_rate;
     int best = 0;
     for (int i = 0, n = SDL_GetNumDisplayModes(display); i < n; i++) {
         SDL_DisplayMode m;
         if (SDL_GetDisplayMode(display, i, &m) == 0) best = std::max(best, m.refresh_rate);
     }
-    SDL_DisplayMode desktop;
-    if (best == 0 && SDL_GetDesktopDisplayMode(display, &desktop) == 0) best = desktop.refresh_rate;
     return best > 0 ? best : 60;
 }
 
