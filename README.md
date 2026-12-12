@@ -43,8 +43,8 @@ Source code, releases and the changelog: [github.com/MoonCellar-Team/Glassline](
   or borderless on desktop (F11 or Alt+Enter in game).
 - Anisotropic filtering up to 16×, MSAA 2×/4×/8×, optional TAA.
 - Optional enhanced look: bloom, tone mapping, colour grading (presets or your own LUT), vignette.
-  Optional effects, all off by default: ambient occlusion (SSAO, HBAO, GTAO), god rays, sun lens
-  flare, reflections on glossy floors, motion blur, real-time shadows of the runners.
+  Optional effects, all off by default: god rays, sun lens flare, reflections on glossy floors,
+  motion blur, real-time shadows of the runners.
 - One **Original / Remastered** switch: Original shows exactly the iPad picture (4:3, 30 fps).
 - Texture replacement by hash; HD textures can be generated on your own PC (Real-ESRGAN on the GPU)
   and stay on your machine. F12 saves a screenshot.

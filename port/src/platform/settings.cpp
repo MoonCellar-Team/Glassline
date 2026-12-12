@@ -149,6 +149,8 @@ bool platformerModeSetting() { return settings::get("platformer_mode", "off") ==
 void setPlatformerModeSetting(bool on) { settings::set("platformer_mode", on ? "on" : "off"); }
 bool skipSplashSetting() { return settings::get("skip_splash", "on") != "off"; }
 void setSkipSplashSetting(bool on) { settings::set("skip_splash", on ? "on" : "off"); }
+bool pauseOnFocusLossSetting() { return settings::get("pause_on_focus_loss", "on") != "off"; }
+void setPauseOnFocusLossSetting(bool on) { settings::set("pause_on_focus_loss", on ? "on" : "off"); }
 
 namespace settings {
 

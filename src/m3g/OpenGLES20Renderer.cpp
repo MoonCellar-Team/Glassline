@@ -15,19 +15,6 @@ namespace m3g { int OpenGLES20Renderer::s_texturesToBeDeleted[96]; }
 
 namespace m3g {
 
-#ifdef MEDECOMP_PORT
-extern "C" float medecomp_shadow_card_strength(void);
-namespace {
-bool isShadowCardDraw(const Appearance* appearance, const IndexBuffer* indices) {
-    if(!appearance || appearance->getLayer()!=1 || !indices || indices->getIndexCount()<=6) return false;
-    CompositingMode* compositing=appearance->getCompositingMode();
-    return compositing && compositing->getBlending()==0x40 && compositing->getAlphaThreshold()<0.003921568859368563f;
-}
-
-float shadowCardStrength() { return medecomp_shadow_card_strength(); }
-}
-#endif
-
 void OpenGLES20Renderer::popModelTransform() { m_stack.pop(); }
 
 void OpenGLES20Renderer::pushModelTransform(const Transform* transform) { m_stack.push(); m_stack.top()->postMultiply(transform); }
@@ -140,9 +127,6 @@ unsigned OpenGLES20Renderer::getShaderType(const VertexBuffer* vertices,const Ap
 
 void OpenGLES20Renderer::processAppearance(const Appearance* appearance) const {
     if(!appearance) return;
-#ifdef MEDECOMP_PORT
-    if(appearance->getLayer()>0) medecomp_ao_depth_snapshot();
-#endif
     CompositingMode* compositing=appearance->getCompositingMode();
     if(compositing && (m_shader->m_flags&0x2000)) { float threshold=compositing->getAlphaThreshold(); if(threshold>=0.003921568859368563f) m_gl->glUniform1f(m_shader->location(3), threshold); }
     if(m_compositing!=compositing) {
@@ -206,11 +190,6 @@ void OpenGLES20Renderer::render(const VertexBuffer* vertices,const IndexBuffer* 
             alphas.push_back(a);
             fprintf(stderr, "alpha1: %d/1000\n", a);
         }
-    }
-    if(isShadowCardDraw(static_cast<const Appearance*>(appearance), indices)) {
-        float strength=shadowCardStrength();
-        if(strength<=0.0f) return;
-        alpha*=strength;
     }
 #endif
     CustomShader* custom=const_cast<Appearance*>(static_cast<const Appearance*>(appearance))->getCustomShader();

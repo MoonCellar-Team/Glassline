@@ -604,7 +604,7 @@ std::string modeText(int w, int h) { return std::to_string(w) + "×" + std::to_s
 
 void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpness, bool* wide,
                 port::platform::RenderResolution* render, int* filter,
-                int* msaa, bool* pack, int* post, float* postStrength, int* ssao, bool* godRays, bool* motionBlur,
+                int* msaa, bool* pack, int* post, float* postStrength, bool* godRays, bool* motionBlur,
                 bool* ssr, float* ssrStrength, bool* shadows, bool* flare, int* grade, bool* taa, float* taaStrength,
                 bool* smaa, Screen* screen, float scale) {
     using port::platform::WindowMode;
@@ -930,17 +930,6 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     launcherHelp(*post ? L("свечение неба и белых стен, мягкие света, цвет по LUT (<папка игрока>/lut.png)",
                                         "glow of the sky and white walls, soft highlights, LUT grading (<player folder>/lut.png)")
                                     : L("кадр как в оригинале", "the frame as in the original"));
-    const char* aos[] = {L("Выкл.", "Off"), "SSAO", "HBAO", "GTAO"};
-    ImGui::SetNextItemWidth(260 * scale);
-    ImGui::Combo(L("Затенение углов", "Ambient occlusion"), ssao, aos, 4);
-    const char* aoHints[] = {
-        L("без тени в углах, как на iPad", "no shadow in corners, as on the iPad"),
-        L("мягкая тень в углах и под выступами", "soft shadow in corners and under ledges"),
-        L("тень по горизонтам: плотнее в углах и на стыках", "horizon-based: denser in corners and at joints"),
-        L("как HBAO, с весом по нормали — ближе к эталону, чуть дороже",
-          "like HBAO, cosine-weighted by the normal — closer to reference, a bit slower"),
-    };
-    launcherHelp(aoHints[*ssao]);
     mcui::Toggle(L("Лучи солнца", "God rays"), godRays);
     launcherHelp(L("против солнца — лучи из-за краёв зданий", "against the sun — rays from behind buildings"));
     mcui::Toggle(L("Размытие в движении", "Motion blur"), motionBlur);
@@ -1003,7 +992,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     if (ImGui::Button(L("Сбросить настройки экрана", "Reset display settings"))) {
         namespace settings = port::platform::settings;
         for (const char* key : {"graphics", "window", "fullscreen", "fps", "upscale", "sharpness", "widescreen", "render",
-                                "texture_filter", "msaa", "texture_pack", "post", "post_strength", "ssao", "god_rays", "motion_blur", "ssr", "ssr_strength", "runner_shadows", "lens_flare", "grade", "taa", "taa_strength", "smaa", "display",
+                                "texture_filter", "msaa", "texture_pack", "post", "post_strength", "god_rays", "motion_blur", "ssr", "ssr_strength", "runner_shadows", "lens_flare", "grade", "taa", "taa_strength", "smaa", "display",
                                 "resolution", "vsync", "video_driver"})
             settings::erase(key);
         *original = port::platform::originalGraphics();
@@ -1018,7 +1007,6 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         *pack = port::gfx::texturePackSetting();
         *post = port::platform::postSetting();
         *postStrength = port::platform::postStrength();
-        *ssao = port::platform::ssaoSetting();
         *godRays = port::platform::godRaysSetting();
         *motionBlur = port::platform::motionBlurSetting();
         *ssr = port::platform::ssrSetting() > 0;
@@ -2750,7 +2738,6 @@ bool runWindow(std::string* path) {
     bool pack = port::gfx::texturePackSetting();
     int post = port::platform::postSetting();
     float postStrength = port::platform::postStrength();
-    int ssao = port::platform::ssaoSetting();
     bool godRays = port::platform::godRaysSetting();
     bool motionBlur = port::platform::motionBlurSetting();
     float ssrStrength = port::platform::ssrSetting();
@@ -3189,6 +3176,19 @@ bool runWindow(std::string* path) {
                                                "are off during a run — keyboard and gamepad work, while menus, popups "
                                                "and hints stay. Tilt on beams, ziplines and slopes is unchanged. "
                                                "Off — the usual iPad controls."));
+                    static bool pauseOnBlur = port::platform::pauseOnFocusLossSetting();
+                    if (mcui::Toggle(L("Пауза при потере фокуса", "Pause when the window loses focus"), &pauseOnBlur)) {
+                        port::platform::setPauseOnFocusLossSetting(pauseOnBlur);
+                        port::platform::settings::save();
+                    }
+                    launcherHelp(L("Включено — свернули окно или переключились на другое, и игра встаёт на паузу, "
+                                               "звук стихает, как на iPad. Выключено — забег идёт дальше, а зажатые "
+                                               "клавиши отпускаются, чтобы они не застряли до возврата в окно. "
+                                               "Сетевые забеги и запись идут без паузы всегда.",
+                                               "On — minimizing the window or switching away pauses the game and fades "
+                                               "the sound, as on the iPad. Off — the run keeps going and held keys are "
+                                               "released so they do not stick until you come back. Online races and "
+                                               "replay recording never pause."));
                 }
                 {
                     static bool splash = port::platform::splashSetting();
@@ -3223,7 +3223,7 @@ bool runWindow(std::string* path) {
                 break;
             }
             case 1:
-                displayTab(&original, &mode, &fps, &upscale, &sharpness, &wide, &render, &filter, &msaa, &pack, &post, &postStrength, &ssao, &godRays, &motionBlur, &ssr, &ssrStrength, &shadows, &flare, &grade, &taa, &taaStrength, &smaa, &screen, scale);
+                displayTab(&original, &mode, &fps, &upscale, &sharpness, &wide, &render, &filter, &msaa, &pack, &post, &postStrength, &godRays, &motionBlur, &ssr, &ssrStrength, &shadows, &flare, &grade, &taa, &taaStrength, &smaa, &screen, scale);
                 break;
             case 2: controlsTab(); break;
             case 3: soundTab(&sound, scale); break;
@@ -3505,7 +3505,6 @@ bool runWindow(std::string* path) {
         port::platform::setMsaaSetting(msaa);
         port::gfx::setTexturePackSetting(pack);
         port::platform::setPostSetting(post, postStrength);
-        port::platform::setSsaoSetting(ssao);
         port::platform::setGodRaysSetting(godRays);
         port::platform::setMotionBlurSetting(motionBlur);
         port::platform::setSsrSetting(ssr, ssrStrength);

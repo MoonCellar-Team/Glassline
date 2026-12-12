@@ -141,7 +141,7 @@ void handle(const SDL_Event& e, bool* running) {
         return;
     case SDL_WINDOWEVENT:
         if (e.window.event == SDL_WINDOWEVENT_MINIMIZED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            if (port::net::raceNoPause() || capture::active())
+            if (port::net::raceNoPause() || capture::active() || !port::platform::pauseOnFocusLossSetting())
                 inputReset();
             else
                 resignActive();

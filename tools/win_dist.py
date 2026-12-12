@@ -11,7 +11,9 @@ import subprocess
 import sys
 import zipfile
 
-RUNTIME_DLLS = ["libcurl-4.dll", "libEGL.dll", "libGLESv2.dll"]
+RUNTIME_DLLS = ["libcurl-4.dll", "libEGL.dll", "libGLESv2.dll", "SDL3.dll"]
+
+OPTIONAL_RUNTIME = {"libglesv1_cm.dll", "vulkan-1.dll"}
 PREFIX = "mingw-w64-clang-x86_64-"
 README = """{port} — PC-порт для Mirror's Edge (iPad) от MoonCellar Team
 
@@ -45,6 +47,19 @@ def objdump():
 def imports(tool, path):
     out = subprocess.run([tool, "-p", path], capture_output=True, text=True, check=True).stdout
     return [line.split("DLL Name:")[1].strip() for line in out.splitlines() if "DLL Name:" in line]
+
+def runtime_missing(out, bindir):
+    have = {name.lower() for name in os.listdir(out)}
+    avail = {name.lower(): name for name in os.listdir(bindir)}
+    missing = set()
+    for path in glob.glob(os.path.join(out, "*.dll")) + glob.glob(os.path.join(out, "*.exe")):
+        with open(path, "rb") as f:
+            data = f.read().lower()
+        for name in set(re.findall(rb"[a-z0-9_.+-]{1,64}\.dll", data)):
+            name = name.decode()
+            if name not in have and name in avail and name not in OPTIONAL_RUNTIME:
+                missing.add(avail[name])
+    return sorted(missing)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -119,6 +134,11 @@ def main():
             dest = os.path.join(out, "licenses", package[len(PREFIX):], os.path.basename(path))
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             shutil.copy2(os.path.join(args.sysroot, "clang64", path), dest)
+    missing = runtime_missing(out, bindir)
+    if missing:
+        sys.exit("в папке нет DLL, которые загружаются в рантайме: " + ", ".join(missing) +
+                 " — допишите их в RUNTIME_DLLS (tools/win_dist.py)")
+
     with open(os.path.join(out, "README.txt"), "w", newline="\r\n") as f:
         f.write(README.format(port=port))
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6 — 2026-12-12
+
+- **Graphics:** ambient occlusion (SSAO, HBAO, GTAO) is gone — the launcher option was removed and the picture again matches the iPad, with no corner shading on beams, railings and banners.
+- **Fixed:** beams behind election banners, swing beams, railings, signs and rooftop antennas no longer disappear with remastered visuals.
+- **Launcher:** a new "Pause on focus loss" switch in Gameplay; with it off the game keeps running when the window loses focus and stuck keys are released.
+- **Fixed:** the Windows build now includes SDL3.dll and starts on a clean system.
+
 ## 1.5 — 2026-12-12
 
 - **Controls:** a new optional platformer mode in the launcher — hold left/right to run, Space to jump; off by default.

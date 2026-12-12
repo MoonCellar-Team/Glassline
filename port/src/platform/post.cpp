@@ -85,150 +85,6 @@ const char* kAoCommon =
     "  return dot(n, p) > 0.0 ? -n : n;\n"
     "}\n";
 
-const char* kAo =
-    "void main() {\n"
-    "  if (texture2D(u_depth, v_uv).r > 0.99999) { gl_FragColor = vec4(1.0); return; }\n"
-    "  vec3 p = viewPos(v_uv);\n"
-    "  vec3 n = viewNormal(v_uv, p);\n"
-    "  vec2 r = u_radius / (2.0 * -p.z * u_proj.xy);\n"
-    "  r = min(r, u_texel * 96.0);\n"
-    "  vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);\n"
-    "  float a0 = 6.2831853 * (cell.x * 4.0 + cell.y) / 16.0;\n"
-    "  float occ = 0.0;\n"
-    "  for (int i = 0; i < 12; i++) {\n"
-    "    float t = (float(i) + 0.5) / 12.0;\n"
-    "    float a = a0 + float(i) * 2.3999632;\n"
-    "    vec3 v = viewPos(v_uv + vec2(cos(a), sin(a)) * sqrt(t) * r) - p;\n"
-    "    float vv = dot(v, v);\n"
-    "    float falloff = max(0.0, 1.0 - vv / (u_radius * u_radius));\n"
-    "    occ += max(0.0, dot(v, n) * inversesqrt(vv + 1e-6) - 0.3) * falloff;\n"
-    "  }\n"
-    "  gl_FragColor = vec4(clamp(1.0 - occ / 12.0 * 2.5, 0.0, 1.0), 1.0, 1.0, 1.0);\n"
-    "}\n";
-
-const char* kHorizon =
-    "void main() {\n"
-    "  vec2 px = floor(gl_FragCoord.xy);\n"
-    "  vec2 uv = (px * 2.0 + 0.5) * u_texel;\n"
-    "  if (texture2D(u_depth, uv).r > 0.99999) { gl_FragColor = vec4(1.0); return; }\n"
-    "  vec3 p = viewPos(uv);\n"
-    "  vec3 n = viewNormal(uv, p);\n"
-    "  vec2 r = min(u_radius / (2.0 * -p.z * u_proj.xy), u_texel * 96.0);\n"
-    "  float minS = 1.5 * u_texel.x / r.x;\n"
-    "  vec2 c = mod(px, 4.0), lo = mod(c, 2.0), hi = floor(c / 2.0);\n"
-    "  float noise = (mod(2.0 * lo.x + 3.0 * lo.y, 4.0) * 4.0 + mod(2.0 * hi.x + 3.0 * hi.y, 4.0) + 0.5) / 16.0;\n"
-    "  float jitter = fract(noise * 7.0);\n"
-    "  float R2 = u_radius * u_radius;\n"
-    "#ifndef GTAO\n"
-    "  float ao = 0.0;\n"
-    "  for (int d = 0; d < 8; d++) {\n"
-    "    float a = (float(d) + noise) * 0.7853982;\n"
-    "    vec2 dir = vec2(cos(a), sin(a)) * r;\n"
-    "    float top = 0.2, occ = 0.0;\n"
-    "    for (int i = 0; i < 4; i++) {\n"
-    "      float s = (float(i) + jitter) / 4.0;\n"
-    "      vec3 v = viewPos(uv + dir * (s * s + minS)) - p;\n"
-    "      float vv = dot(v, v);\n"
-    "      float h = dot(v, n) * inversesqrt(vv + 1e-6);\n"
-    "      if (h > top) {\n"
-    "        occ += (h - top) * max(0.0, 1.0 - vv / R2);\n"
-    "        top = h;\n"
-    "      }\n"
-    "    }\n"
-    "    ao += occ;\n"
-    "  }\n"
-    "  gl_FragColor = vec4(clamp(1.0 - ao / 8.0 * 2.0, 0.0, 1.0), 1.0, 1.0, 1.0);\n"
-    "#else\n"
-    "  vec3 view = normalize(-p);\n"
-    "  float vis = 0.0;\n"
-    "  for (int d = 0; d < 4; d++) {\n"
-    "    float a = (float(d) + noise) * 0.7853982;\n"
-    "    vec2 o = vec2(cos(a), sin(a));\n"
-    "    vec3 dir = vec3(o, 0.0);\n"
-    "    vec3 ortho = dir - dot(dir, view) * view;\n"
-    "    vec3 axis = normalize(cross(ortho, view));\n"
-    "    vec3 pn = n - axis * dot(n, axis);\n"
-    "    float pl = max(length(pn), 1e-4);\n"
-    "    float cosN = clamp(dot(pn, view) / pl, 0.0, 1.0);\n"
-    "    float na = sign(dot(ortho, pn)) * acos(cosN);\n"
-    "    float low0 = cos(na + 1.5707963), low1 = cos(na - 1.5707963);\n"
-    "    float c0 = low0, c1 = low1;\n"
-    "    for (int i = 0; i < 4; i++) {\n"
-    "      float s = (float(i) + jitter) / 4.0;\n"
-    "      vec2 off = o * r * (s * s + minS);\n"
-    "      vec3 v0 = viewPos(uv + off) - p, v1 = viewPos(uv - off) - p;\n"
-    "      float l0 = max(length(v0), 1e-4), l1 = max(length(v1), 1e-4);\n"
-    "      c0 = max(c0, mix(low0, dot(v0, view) / l0, clamp((u_radius - l0) / (0.6 * u_radius), 0.0, 1.0)));\n"
-    "      c1 = max(c1, mix(low1, dot(v1, view) / l1, clamp((u_radius - l1) / (0.6 * u_radius), 0.0, 1.0)));\n"
-    "    }\n"
-    "    float h0 = na + max(-acos(clamp(c1, -1.0, 1.0)) - na, -1.5707963);\n"
-    "    float h1 = na + min(acos(clamp(c0, -1.0, 1.0)) - na, 1.5707963);\n"
-    "    vis += pl * (2.0 * cosN + 2.0 * (h0 + h1) * sin(na) - cos(2.0 * h0 - na) - cos(2.0 * h1 - na)) * 0.25;\n"
-    "  }\n"
-    "  vis = clamp(vis / 4.0, 0.0, 1.0);\n"
-    "  gl_FragColor = vec4(vis * vis, 1.0, 1.0, 1.0);\n"
-    "#endif\n"
-    "}\n";
-
-const char* kAoBlur =
-    "precision highp float;\n"
-    "uniform sampler2D u_tex;\n"
-    "uniform highp sampler2D u_depth;\n"
-    "uniform vec2 u_dir;\n"
-    "uniform vec2 u_aoTexel;\n"
-    "uniform vec2 u_texel;\n"
-    "uniform float u_scale;\n"
-    "uniform vec4 u_proj;\n"
-    "float dist(vec2 px) {\n"
-    "  float d = texture2D(u_depth, (px * u_scale + 0.5) * u_texel).r * 2.0 - 1.0;\n"
-    "  return 2.0 * u_proj.z * u_proj.w / ((u_proj.w + u_proj.z) - (u_proj.w - u_proj.z) * d);\n"
-    "}\n"
-    "void main() {\n"
-    "  vec2 px = floor(gl_FragCoord.xy);\n"
-    "  float zc = dist(px);\n"
-    "  float sum = 0.0, wsum = 0.0;\n"
-    "  for (int i = -4; i <= 4; i++) {\n"
-    "    vec2 q = px + u_dir * float(i);\n"
-    "    float w = exp(-float(i * i) / 18.0) * max(0.0, 1.0 - abs(dist(q) - zc) / (0.03 * zc));\n"
-    "    sum += texture2D(u_tex, (q + 0.5) * u_aoTexel).r * w;\n"
-    "    wsum += w;\n"
-    "  }\n"
-    "  gl_FragColor = vec4(sum / max(wsum, 1e-4), 1.0, 1.0, 1.0);\n"
-    "}\n";
-
-const char* kAoUp =
-    "precision highp float;\n"
-    "uniform sampler2D u_tex;\n"
-    "uniform highp sampler2D u_depth;\n"
-    "uniform vec2 u_aoTexel;\n"
-    "uniform vec2 u_texel;\n"
-    "uniform vec4 u_proj;\n"
-    "float dist(vec2 uv) {\n"
-    "  float d = texture2D(u_depth, uv).r * 2.0 - 1.0;\n"
-    "  return 2.0 * u_proj.z * u_proj.w / ((u_proj.w + u_proj.z) - (u_proj.w - u_proj.z) * d);\n"
-    "}\n"
-    "void main() {\n"
-    "  vec2 px = floor(gl_FragCoord.xy);\n"
-    "  float zc = dist((px + 0.5) * u_texel);\n"
-    "  vec2 h = px * 0.5 - 0.25, base = floor(h), f = h - base;\n"
-    "  float sum = 0.0, wsum = 0.0, best = 1.0, bestDz = 1e9;\n"
-    "  for (int i = 0; i < 4; i++) {\n"
-    "    vec2 o = vec2(mod(float(i), 2.0), floor(float(i) / 2.0));\n"
-    "    vec2 q = max(base + o, 0.0);\n"
-    "    float dz = abs(dist((q * 2.0 + 0.5) * u_texel) - zc);\n"
-    "    float ao = texture2D(u_tex, (q + 0.5) * u_aoTexel).r;\n"
-    "    vec2 b = mix(1.0 - f, f, o);\n"
-    "    float w = b.x * b.y * max(0.0, 1.0 - dz / (0.03 * zc));\n"
-    "    sum += ao * w;\n"
-    "    wsum += w;\n"
-    "    if (dz < bestDz) {\n"
-    "      bestDz = dz;\n"
-    "      best = ao;\n"
-    "    }\n"
-    "  }\n"
-    "  gl_FragColor = vec4(wsum > 1e-3 ? sum / wsum : best, 1.0, 1.0, 1.0);\n"
-    "}\n";
-
 const char* kRaysMask =
     "precision highp float;\n"
     "varying vec2 v_uv;\n"
@@ -534,11 +390,9 @@ const char* kComposite =
     "uniform sampler2D u_bloomNear;\n"
     "uniform sampler2D u_bloomFar;\n"
     "uniform sampler2D u_lut;\n"
-    "uniform sampler2D u_aoTex;\n"
     "uniform sampler2D u_raysTex;\n"
     "uniform sampler2D u_ssrTex;\n"
     "uniform float u_strength;\n"
-    "uniform float u_ao;\n"
     "uniform float u_rays;\n"
     "uniform float u_ssr;\n"
     "uniform vec2 u_ssrTexel;\n"
@@ -577,7 +431,7 @@ const char* kComposite =
     "  return f * (vis / 12.0) * u_flare.z;\n"
     "}\n"
     "void main() {\n"
-    "  vec3 scene = texture2D(u_scene, v_uv).rgb * mix(1.0, texture2D(u_aoTex, v_uv).r, u_ao);\n"
+    "  vec3 scene = texture2D(u_scene, v_uv).rgb;\n"
     "  vec2 sh = 0.5 * u_ssrTexel;\n"
     "  vec4 refl = 0.25 * (texture2D(u_ssrTex, v_uv + sh) + texture2D(u_ssrTex, v_uv - sh) +\n"
     "                      texture2D(u_ssrTex, v_uv + vec2(sh.x, -sh.y)) + texture2D(u_ssrTex, v_uv - vec2(sh.x, -sh.y)));\n"
@@ -786,14 +640,11 @@ bool s_temporalReset;
 int s_temporalCalls;
 bool s_temporalHave;
 float s_temporalCamera[16];
-int s_aoMode;
-GLuint s_bright, s_down, s_blur, s_composite, s_lut, s_aoProgram, s_aoBlur, s_aoUp, s_depthTex, s_white, s_raysMask,
+GLuint s_bright, s_down, s_blur, s_composite, s_lut, s_depthTex, s_white, s_raysMask,
     s_rays, s_motionProgram, s_ssrProgram, s_taaProgram;
 GLuint s_smaaEdgesProgram, s_smaaWeightsProgram, s_smaaBlendProgram, s_smaaArea, s_smaaSearch;
-Target s_scene, s_half, s_quarter[2], s_eighth[2], s_ao[2], s_aoFull, s_raysSrc, s_raysOut, s_moved, s_reflect, s_history[2],
+Target s_scene, s_half, s_quarter[2], s_eighth[2], s_raysSrc, s_raysOut, s_moved, s_reflect, s_history[2],
     s_final, s_smaaEdge, s_smaaWeight;
-const float kAoRadius = 1.5f;
-const float kAoStrength = 0.6f;
 const float kRaysStrength = 0.6f;
 struct Grade {
     float high[4], shadow[4];
@@ -1029,7 +880,7 @@ bool create() {
     s_composite = link(kVertex, kComposite);
     int w = framebufferPixelWidth(), h = framebufferPixelHeight();
     bool ok = s_composite && makeTarget(s_scene, w, h) &&
-              (!(s_aoMode || s_godRays || s_motion || s_ssrStrength > 0 || s_flare || s_taa || s_temporal) ||
+              (!(s_godRays || s_motion || s_ssrStrength > 0 || s_flare || s_taa || s_temporal) ||
                createDepth());
     if (ok && s_temporal && !s_depthTex) {
         fprintf(stderr, "medecomp: временное увеличение — без глубины, останется FSR 1\n");
@@ -1042,18 +893,6 @@ bool create() {
         ok = s_bright && s_down && s_blur && makeTarget(s_half, w / 2, h / 2) &&
              makeTarget(s_quarter[0], w / 4, h / 4) && makeTarget(s_quarter[1], w / 4, h / 4) &&
              makeTarget(s_eighth[0], w / 8, h / 8) && makeTarget(s_eighth[1], w / 8, h / 8);
-    }
-    if (ok && s_aoMode) {
-        bool half = s_aoMode > 1;
-        std::string fs = std::string(s_aoMode == 3 ? "#define GTAO\n" : "") + kAoCommon + (half ? kHorizon : kAo);
-        s_aoProgram = link(kVertex, fs.c_str());
-        s_aoBlur = link(kVertex, kAoBlur);
-        int aw = half ? (w + 1) / 2 : w, ah = half ? (h + 1) / 2 : h;
-        ok = s_aoProgram && s_aoBlur && makeTarget(s_ao[0], aw, ah) && makeTarget(s_ao[1], aw, ah);
-        if (ok && half) {
-            s_aoUp = link(kVertex, kAoUp);
-            ok = s_aoUp && makeTarget(s_aoFull, w, h);
-        }
     }
     if (ok && s_godRays) {
         s_raysMask = link(kVertex, kRaysMask);
@@ -1087,8 +926,6 @@ bool create() {
     s_white = whiteTexture();
     createLut();
     if (s_bloom) fprintf(stderr, "medecomp: постобработка: улучшенная, сила %.2f\n", postStrength());
-    const char* aoNames[] = {"", "SSAO", "HBAO, половинное разрешение", "GTAO, половинное разрешение"};
-    if (s_aoMode) fprintf(stderr, "medecomp: затенение углов %s\n", aoNames[s_aoMode]);
     if (s_godRays) fprintf(stderr, "medecomp: лучи солнца\n");
     if (s_motion) fprintf(stderr, "medecomp: размытие в движении\n");
     if (s_ssrStrength > 0) fprintf(stderr, "medecomp: отражения на полах, сила %.2f\n", s_ssrStrength);
@@ -1128,30 +965,6 @@ void down(GLuint p, const Target& src, const Target& dst) {
 }
 
 int postSetting() { return settings::get("post", "ipad") == "enhanced" ? 1 : 0; }
-
-namespace {
-const char* const kAoKeys[] = {"off", "on", "hbao", "gtao"};
-}
-
-int ssaoSetting() {
-    std::string v = settings::get("ssao", "off");
-    for (int i = 1; i < 4; i++)
-        if (v == kAoKeys[i]) return i;
-    return 0;
-}
-
-extern "C" float medecomp_shadow_card_strength(void) {
-    static bool read = false;
-    static float strength = -1.0f;
-    if (!read) {
-        read = true;
-        if (const char* env = getenv("MEDECOMP_SHADOW_CARDS")) strength = static_cast<float>(atof(env));
-    }
-    if (strength < 0.0f) strength = (!originalGraphics() && ssaoSetting()) ? 0.0f : 1.0f;
-    return strength;
-}
-
-void setSsaoSetting(int mode) { settings::set("ssao", kAoKeys[mode >= 0 && mode < 4 ? mode : 0]); }
 
 bool godRaysSetting() { return settings::get("god_rays", "off") == "on"; }
 
@@ -1212,8 +1025,8 @@ bool smaaSetting() { return settings::get("smaa", "off") == "on"; }
 void setSmaaSetting(bool on) { settings::set("smaa", on ? "on" : "off"); }
 
 bool postNeedsDepth() {
-    return !originalGraphics() && (ssaoSetting() || godRaysSetting() || motionBlurSetting() || ssrSetting() > 0 ||
-                                   lensFlareSetting() || taaSetting() || upscaleSetting() == Upscale::Temporal);
+    return !originalGraphics() && (godRaysSetting() || motionBlurSetting() || ssrSetting() > 0 || lensFlareSetting() ||
+                                   taaSetting() || upscaleSetting() == Upscale::Temporal);
 }
 
 float postStrength() {
@@ -1250,38 +1063,11 @@ bool medecomp_taa_jitter(float out[2]) {
     return true;
 }
 
-static unsigned long s_snapshotFrame = ~0ul;
-static GLuint s_gameFbo = 0;
-
-extern "C" void medecomp_ao_depth_snapshot(void) {
-    using namespace port::platform;
-    {
-        const char* v = getenv("MEDECOMP_AO_DEPTH_EARLY");
-        if (!(v && v[0] == '1' && v[1] == 0)) return;
-    }
-    if (!s_ready || !s_depthTex || !glBlitFramebuffer_) return;
-    unsigned long frame = presentCount();
-    if (s_snapshotFrame == frame) return;
-    GLint draw = 0;
-    gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &draw);
-    if (draw == 0 || static_cast<GLuint>(draw) != s_gameFbo) return;
-    GLint viewport[4];
-    gl.GetIntegerv(GL_VIEWPORT, viewport);
-    if (viewport[2] != s_scene.w || viewport[3] != s_scene.h) return;
-    gl.BindFramebuffer(kReadFramebuffer, static_cast<GLuint>(draw));
-    gl.BindFramebuffer(kDrawFramebuffer, s_scene.fbo);
-    glBlitFramebuffer_(0, 0, s_scene.w, s_scene.h, 0, 0, s_scene.w, s_scene.h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    gl.BindFramebuffer(kDrawFramebuffer, 0);
-    gl.BindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(draw));
-    s_snapshotFrame = frame;
-}
-
 extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, float farPlane) {
     using namespace port::platform;
     if (!s_tried) {
         bool original = originalGraphics();
         s_bloom = !original && postSetting() != 0;
-        s_aoMode = original ? 0 : ssaoSetting();
         s_godRays = !original && godRaysSetting();
         s_motion = !original && motionBlurSetting();
         s_ssrStrength = original ? 0.0f : ssrSetting();
@@ -1298,7 +1084,7 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
         s_taaStrength = taaStrengthSetting();
         s_smaa = !original && smaaSetting();
         s_temporal = !original && upscaleSetting() == Upscale::Temporal;
-        if (!s_bloom && !s_aoMode && !s_godRays && !s_motion && s_ssrStrength <= 0 && !s_flare && !s_grade && !s_taa &&
+        if (!s_bloom && !s_godRays && !s_motion && s_ssrStrength <= 0 && !s_flare && !s_grade && !s_taa &&
             !s_smaa && s_shadow <= 0.0f && !s_temporal) {
             s_tried = true;
             return;
@@ -1321,7 +1107,6 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
     GLint draw, read, program, active, tex[8], array, viewport[4];
     GLboolean mask[4], depthMask;
     gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &draw);
-    s_gameFbo = static_cast<GLuint>(draw);
     gl.GetIntegerv(0x8caa, &read);
     gl.GetIntegerv(GL_CURRENT_PROGRAM, &program);
     gl.GetIntegerv(GL_ACTIVE_TEXTURE, &active);
@@ -1342,11 +1127,10 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
     gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     gl.DepthMask(GL_FALSE);
 
-    const bool snapshot = s_depthTex && s_snapshotFrame == presentCount();
     gl.BindFramebuffer(kReadFramebuffer, draw);
     gl.BindFramebuffer(kDrawFramebuffer, s_scene.fbo);
     glBlitFramebuffer_(0, 0, s_scene.w, s_scene.h, 0, 0, s_scene.w, s_scene.h,
-                       GL_COLOR_BUFFER_BIT | (s_depthTex && !snapshot ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
+                       GL_COLOR_BUFFER_BIT | (s_depthTex ? GL_DEPTH_BUFFER_BIT : 0), GL_NEAREST);
 
     static const GLfloat pos[] = {-1, -1, 1, -1, -1, 1, 1, 1};
     static const GLfloat uv[] = {0, 0, 1, 0, 0, 1, 1, 1};
@@ -1443,33 +1227,6 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
         down(s_down, s_quarter[0], s_eighth[0]);
         blur(s_eighth);
     }
-    if (s_aoMode) {
-        float t = tanf(fovy * 0.5f * 3.14159265f / 180.0f);
-        gl.ActiveTexture(GL_TEXTURE1);
-        gl.BindTexture(GL_TEXTURE_2D, s_depthTex);
-        gl.ActiveTexture(GL_TEXTURE0);
-        for (GLuint p : {s_aoProgram, s_aoBlur, s_aoUp}) {
-            if (!p) continue;
-            gl.UseProgram(p);
-            gl.Uniform1i(gl.GetUniformLocation(p, "u_depth"), 1);
-            gl.Uniform2f(gl.GetUniformLocation(p, "u_texel"), 1.0f / s_scene.w, 1.0f / s_scene.h);
-            gl.Uniform4f(gl.GetUniformLocation(p, "u_proj"), t * aspect, t, nearPlane, farPlane);
-            gl.Uniform2f(gl.GetUniformLocation(p, "u_aoTexel"), 1.0f / s_ao[0].w, 1.0f / s_ao[0].h);
-        }
-        gl.UseProgram(s_aoProgram);
-        gl.Uniform1f(gl.GetUniformLocation(s_aoProgram, "u_radius"), kAoRadius);
-        pass(s_aoProgram, s_scene, s_ao[0]);
-        gl.UseProgram(s_aoBlur);
-        gl.Uniform1f(gl.GetUniformLocation(s_aoBlur, "u_scale"), s_aoUp ? 2.0f : 1.0f);
-        GLint dir = gl.GetUniformLocation(s_aoBlur, "u_dir");
-        gl.Uniform2f(dir, 1.0f, 0.0f);
-        pass(s_aoBlur, s_ao[0], s_ao[1]);
-        gl.UseProgram(s_aoBlur);
-        gl.Uniform2f(dir, 0.0f, 1.0f);
-        pass(s_aoBlur, s_ao[1], s_ao[0]);
-        if (s_aoUp) pass(s_aoUp, s_ao[0], s_aoFull);
-    }
-
     float camera[16], speed;
     bool reflect = s_ssrStrength > 0 && gameCamera(camera, &speed);
     if (reflect) {
@@ -1557,7 +1314,7 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
                              s_bloom ? s_quarter[0].tex : s_white,
                              s_bloom ? s_eighth[0].tex : s_white,
                              s_lut,
-                             !s_aoMode ? s_white : s_aoUp ? s_aoFull.tex : s_ao[0].tex,
+                             s_white,
                              rays > 0.0f ? s_raysOut.tex : s_white,
                              reflect ? s_reflect.tex : s_white,
                              s_depthTex ? s_depthTex : s_white};
@@ -1568,7 +1325,6 @@ extern "C" void medecomp_post_world(float fovy, float aspect, float nearPlane, f
         gl.Uniform1i(gl.GetUniformLocation(s_composite, names[i]), i);
     }
     gl.Uniform1f(gl.GetUniformLocation(s_composite, "u_strength"), s_bloom ? postStrength() : 0.0f);
-    gl.Uniform1f(gl.GetUniformLocation(s_composite, "u_ao"), s_aoMode ? kAoStrength : 0.0f);
     gl.Uniform1f(gl.GetUniformLocation(s_composite, "u_rays"), rays);
     gl.Uniform1f(gl.GetUniformLocation(s_composite, "u_ssr"), reflect ? 1.0f : 0.0f);
     gl.Uniform2f(gl.GetUniformLocation(s_composite, "u_ssrTexel"), 1.0f / s_scene.w, 1.0f / s_scene.h);
