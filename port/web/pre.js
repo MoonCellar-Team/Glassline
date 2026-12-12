@@ -17,3 +17,31 @@ if (typeof window === "undefined") {
     constructor(options) { super(Object.assign({ sampleRate: medecompAudioRate }, options)); }
   };
 }
+
+// Частота экрана (W26, Glassline issue #23). SDL2 в Emscripten сообщает единственному режиму refresh_rate = 0,
+// и лаунчер показывал 60 Гц даже на 120/144. Браузер частоту не отдаёт, но кадры идут по requestAnimationFrame —
+// меряем интервалы на странице (в воркере кадров нет) и отдаём медиану по запросу из C++.
+if (typeof window !== "undefined") {
+  const intervals = [];
+  let previous = 0;
+  const sample = (now) => {
+    if (previous) {
+      const ms = now - previous;
+      if (ms > 100) intervals.length = 0;  // вкладку скрывали или сменили монитор — старые кадры не в счёт
+      else if (ms > 1) {
+        intervals.push(ms);
+        if (intervals.length > 60) intervals.shift();
+      }
+    }
+    previous = now;
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+  Module["medecompDisplayHz"] = () => {
+    if (intervals.length < 2) return 0;
+    const sorted = intervals.slice().sort((a, b) => a - b);
+    const ms = sorted[sorted.length >> 1];
+    const hz = Math.round(1000 / ms);
+    return hz >= 20 && hz <= 500 ? hz : 0;
+  };
+}

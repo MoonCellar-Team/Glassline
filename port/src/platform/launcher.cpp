@@ -758,6 +758,13 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
 #endif
 
     ImGui::BeginDisabled(*original);
+#ifdef __EMSCRIPTEN__
+    mcui::SectionTitle(L("Частота кадров", "Frame rate"));
+    ImGui::Text(L("Частоту задаёт экран — %d Гц", "The display sets the frame rate — %d Hz"),
+                port::platform::displayRefreshRate(display));
+    launcherHelp(L("В браузере кадры идут с частотой экрана; выбрать другую нельзя.",
+                   "In a browser frames follow the display rate; it cannot be changed."));
+#else
     mcui::SectionTitle(L("Частота кадров", "Frame rate"));
     launcherHelp(L("Время игра считает по часам: скорость от частоты не зависит, выше — только плавнее.",
                                 "The game keeps time by the clock: speed does not depend on the rate, higher is smoother."));
@@ -790,6 +797,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         launcherHelp(fixed ? L("без неё — разрывы кадра, зато меньше задержка", "without it — tearing, but less lag")
                                         : L("задаёт частота кадров", "set by the frame rate"));
     }
+#endif
 
     mcui::SectionTitle(L("Увеличение кадра", "Upscaling"));
     using port::platform::Upscale;
@@ -2728,7 +2736,11 @@ bool runWindow(std::string* path) {
     s_hdGame = status.ok ? checked : std::string();
     bool original = port::platform::originalGraphics();
     int mode = int(port::platform::windowModeSetting());
+#ifdef __EMSCRIPTEN__
+    int fps = port::platform::kFrameRateDisplay;
+#else
     int fps = port::platform::frameRateSetting();
+#endif
     int upscale = int(port::platform::upscaleSetting());
     float sharpness = port::platform::sharpnessSetting();
     bool wide = port::platform::widescreenSetting();

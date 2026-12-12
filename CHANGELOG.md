@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.2 — 2026-12-13
+
+- **Browser:** the web launcher now shows the display's real refresh rate (including 120 and 144 Hz) instead of always 60 Hz, and no longer offers frame rates a browser cannot apply.
+
 ## 1.6.1 — 2026-12-12
 
 - **Fixed:** on Windows displays scaled above 100% the launcher and the game no longer render at half resolution and get stretched — text and UI are sharp.

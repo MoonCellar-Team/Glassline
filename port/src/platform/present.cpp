@@ -594,6 +594,11 @@ void setResolutionSetting(int width, int height) {
 }
 
 int displayRefreshRate(int display) {
+#ifdef __EMSCRIPTEN__
+    (void)display;
+    int hz = MAIN_THREAD_EM_ASM_INT({ return Module.medecompDisplayHz ? (Module.medecompDisplayHz() | 0) : 0; });
+    return hz > 0 ? hz : 60;
+#else
     display = display < 0 ? 0 : display;
     SDL_DisplayMode desktop;
     if (SDL_GetDesktopDisplayMode(display, &desktop) == 0 && desktop.refresh_rate > 0) return desktop.refresh_rate;
@@ -603,6 +608,7 @@ int displayRefreshRate(int display) {
         if (SDL_GetDisplayMode(display, i, &m) == 0) best = std::max(best, m.refresh_rate);
     }
     return best > 0 ? best : 60;
+#endif
 }
 
 std::vector<int> frameRateChoices(int display) {
