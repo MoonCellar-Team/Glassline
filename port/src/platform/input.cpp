@@ -1,6 +1,7 @@
 #include "bindings.h"
 #include "capture.h"
 #include "input.h"
+#include "settings.h"
 #include "turn.h"
 
 #include <SDL.h>
@@ -145,8 +146,6 @@ struct Release {
 std::vector<Release> s_releases;
 const Uint32 kSwipeHoldMs = 80;
 const int kSwipeLength = 100;
-const float kKeyTilt = 0.12f;
-const float kStickTilt = 0.18f;
 const Uint32 kRepeatMs = 220;
 const int kWheelPx = 48;
 const float kStickScroll = 900.0f;
@@ -188,11 +187,13 @@ void cursorPoint(int* x, int* y) {
     toScreen(float(wx), float(wy), x, y);
 }
 
-float s_keyTilt;
+float s_padTilt;
 bool s_keyTiltLeft, s_keyTiltRight;
 bool s_arrowTiltLeft, s_arrowTiltRight;
 int s_heldDx, s_heldDy;
 bool s_heldTwo;
+bool s_keyLeftHeld, s_keyRightHeld;
+int s_keyHoldDir;
 Uint32 s_heldNext;
 bool s_cursorOn = true;
 bool s_fromPad = false;
@@ -257,11 +258,9 @@ bool pauseButton(float fx, float fy) {
     return false;
 }
 
-void keyTilt() {
-    bool left = s_keyTiltLeft || s_arrowTiltLeft;
-    bool right = s_keyTiltRight || s_arrowTiltRight;
-    s_keyTilt = (right ? kKeyTilt : 0.0f) - (left ? kKeyTilt : 0.0f);
-    setTilt(s_keyTilt);
+float tiltDir() {
+    if (s_padTilt != 0) return s_padTilt;
+    return float((s_keyTiltRight || s_arrowTiltRight) ? 1 : 0) - ((s_keyTiltLeft || s_arrowTiltLeft) ? 1 : 0);
 }
 
 bool onBalance(int player) {
@@ -271,8 +270,16 @@ bool onBalance(int player) {
     GameScreen* g = screenOf(0);
     if (!g || !g->m_player) return false;
     GameObjectPlayer::PlayerState st = g->m_player->getState();
-    return st == GameObjectPlayer::STATE_BALANCE_RUNNING || st == GameObjectPlayer::STATE_ZIPLINE;
+    return st == GameObjectPlayer::STATE_BALANCE_RUNNING || st == GameObjectPlayer::STATE_ZIPLINE ||
+           st == GameObjectPlayer::STATE_RAMP_SLIDE;
 }
+
+bool onBeam() {
+    if (!onBalance(0)) return false;
+    return screenOf(0)->m_player->getState() == GameObjectPlayer::STATE_BALANCE_RUNNING;
+}
+
+bool platformerRun() { return platformerModeSetting() && inGameplay(); }
 
 using bindings::Action;
 
@@ -323,20 +330,33 @@ bool key(const SDL_KeyboardEvent& k, bool down) {
     if (action == bindings::ActCount) return false;
     if (inGameplay()) s_precise.store(true);
     bool menu = !inGameplay() && menuFocusActive();
+    if (!down && (action == bindings::ActLeft || action == bindings::ActRight))
+        s_keyLeftHeld = s_keyRightHeld = false;
     if (action == bindings::ActTiltLeft || action == bindings::ActTiltRight) {
         (action == bindings::ActTiltLeft ? s_keyTiltLeft : s_keyTiltRight) = down;
-        keyTilt();
         if (down) gesture(action == bindings::ActTiltLeft ? "наклон влево" : "наклон вправо");
         return true;
     }
     if ((action == bindings::ActLeft || action == bindings::ActRight) && onBalance(0)) {
         (action == bindings::ActLeft ? s_arrowTiltLeft : s_arrowTiltRight) = down;
-        keyTilt();
         if (down) gesture(action == bindings::ActLeft ? "баланс влево" : "баланс вправо");
+        return true;
+    }
+    if ((action == bindings::ActLeft || action == bindings::ActRight) && platformerRun()) {
+        (action == bindings::ActLeft ? s_keyLeftHeld : s_keyRightHeld) = down;
+        if (down) s_keyHoldDir = action == bindings::ActRight ? 1 : -1;
+        if (down) gesture(action == bindings::ActLeft ? "бег влево" : "бег вправо");
         return true;
     }
     if (action == bindings::ActTap) {
         if (k.repeat) return true;
+        if (inGameplay() && platformerModeSetting()) {
+            if (down) {
+                gesture("прыжок");
+                swipe(0, 0, -1, false);
+            }
+            return true;
+        }
         if (inGameplay() || popupShown()) {
             if (down) gesture("тап");
             down ? tapDown(0) : tapUp(0);
@@ -455,7 +475,18 @@ void padButton(Pad& p, int button, bool down) {
     if (game && p.player == 0 && (action == bindings::ActLeft || action == bindings::ActRight) && onBalance(0)) {
         s_precise.store(true);
         (action == bindings::ActLeft ? s_arrowTiltLeft : s_arrowTiltRight) = down;
-        keyTilt();
+        return;
+    }
+    if (game && (action == bindings::ActLeft || action == bindings::ActRight) && platformerModeSetting()) {
+        s_precise.store(true);
+        if (down) gesture(action == bindings::ActLeft ? "бег влево" : "бег вправо");
+        return;
+    }
+    if (game && action == bindings::ActTap && platformerModeSetting()) {
+        if (down) {
+            gesture("прыжок");
+            swipe(p.player, 0, -1, false);
+        }
         return;
     }
     if (action == bindings::ActTap) {
@@ -494,7 +525,7 @@ void padSticks(Pad& p, float dt) {
     else tilt = (tilt > 0 ? tilt - zone : tilt + zone) / (1.0f - zone);
     if (p.player == 0) {
         if (tilt != 0) s_precise.store(true);
-        setTilt(tilt != 0 ? tilt * kStickTilt : s_keyTilt);
+        s_padTilt = tilt;
     }
     float mag = sqrtf(lx * lx + ly * ly);
     float flick = zone + 0.35f;
@@ -511,7 +542,7 @@ void padSticks(Pad& p, float dt) {
             if (fabsf(lx) > fabsf(ly)) dx = lx < 0 ? -1 : 1;
             else dy = ly < 0 ? -1 : 1;
             if (game) {
-                if (!(onBalance(p.player) && dx != 0)) {
+                if (!(onBalance(p.player) && dx != 0) && !(platformerModeSetting() && dx != 0)) {
                     gesture("свайп");
                     s_precise.store(true);
                     swipe(p.player, dx, dy, false);
@@ -679,7 +710,8 @@ void runStep(const std::string& action) {
         if (verb == "up") touchEnded(id, x, y);
         return;
     }
-    SDL_Keycode code = SDL_GetKeyFromName(action.c_str());
+    bool keyDown = action.compare(0, 8, "keydown:") == 0, keyUp = action.compare(0, 6, "keyup:") == 0;
+    SDL_Keycode code = SDL_GetKeyFromName(action.c_str() + (keyDown ? 8 : keyUp ? 6 : 0));
     if (code == SDLK_UNKNOWN) {
         fprintf(stderr, "medecomp: сценарий: нет клавиши %s\n", action.c_str());
         return;
@@ -690,10 +722,10 @@ void runStep(const std::string& action) {
     e.key.state = SDL_PRESSED;
     e.key.keysym.sym = code;
     e.key.keysym.scancode = SDL_GetScancodeFromKey(code);
-    SDL_PushEvent(&e);
+    if (!keyUp) SDL_PushEvent(&e);
     e.type = SDL_KEYUP;
     e.key.state = SDL_RELEASED;
-    SDL_PushEvent(&e);
+    if (!keyDown) SDL_PushEvent(&e);
 }
 
 }
@@ -735,6 +767,11 @@ int takeScriptAchievement() { return s_scriptAchievement.exchange(-1); }
 bool inputEvent(const SDL_Event& e) {
     int x, y;
     if (capture::replaying() && e.type != SDL_CONTROLLERDEVICEADDED && e.type != SDL_CONTROLLERDEVICEREMOVED) return true;
+    if (platformerModeSetting() && inGameplay() &&
+        (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP ||
+         e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP ||
+         (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK))))
+        return true;
     switch (e.type) {
     case SDL_MOUSEBUTTONDOWN:
         if (e.button.which == SDL_TOUCH_MOUSEID || emulatedMouse() || e.button.button != SDL_BUTTON_LEFT) return true;
@@ -861,7 +898,7 @@ void accelTilt(Uint32 now) {
     case 2: sx = -a[0]; sy = -a[1]; break;
     case 3: sx = a[1]; sy = -a[0]; break;
     }
-    setTilt(atan2f(-sx, sqrtf(sy * sy + a[2] * a[2])) / float(M_PI / 2));
+    tiltFromDevice(atan2f(-sx, sqrtf(sy * sy + a[2] * a[2])) / float(M_PI / 2));
 }
 #endif
 
@@ -902,10 +939,16 @@ void inputUpdate() {
             i++;
         }
     }
+    s_padTilt = 0;
     for (Pad& p : s_pads) padSticks(p, dt);
-    if (!onBalance(0) && (s_arrowTiltLeft || s_arrowTiltRight)) {
-        s_arrowTiltLeft = s_arrowTiltRight = false;
-        keyTilt();
+    if (!onBalance(0) && (s_arrowTiltLeft || s_arrowTiltRight)) s_arrowTiltLeft = s_arrowTiltRight = false;
+    if (dt > 0) {
+        if (balanceDriftSetting()) {
+            tiltDrift(tiltDir(), onBalance(0), dt);
+            tiltBeam(onBeam(), dt);
+        } else {
+            tiltBalanceReset();
+        }
     }
     if ((s_heldDx || s_heldDy) && inGameplay() && int(now - s_heldNext) >= 0) {
         swipe(0, s_heldDx, s_heldDy, s_heldTwo);
@@ -922,9 +965,37 @@ int inputPollMs() {
 void inputReset() {
     s_touches.clear();
     s_releases.clear();
+    s_keyLeftHeld = s_keyRightHeld = false;
+    s_keyHoldDir = 0;
 }
 
 bool preciseInput() { return s_precise.load(); }
+
+int platformerMoveDir(int player) {
+    if (!platformerModeSetting()) return 0;
+    int dir = 0;
+    if (player == 0 && s_keyLeftHeld && s_keyRightHeld) dir = s_keyHoldDir;
+    else if (player == 0) dir = s_keyRightHeld ? 1 : s_keyLeftHeld ? -1 : 0;
+    for (Pad& p : s_pads) {
+        if (p.player != player) continue;
+        auto buttonHeld = [&](int button) {
+            return button >= 0 && SDL_GameControllerGetButton(p.controller, SDL_GameControllerButton(button));
+        };
+        bool right = buttonHeld(bindings::button(bindings::ActRight)) ||
+                     SDL_GameControllerGetButton(p.controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        bool left = buttonHeld(bindings::button(bindings::ActLeft)) ||
+                    SDL_GameControllerGetButton(p.controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        if (left != right) {
+            dir = right ? 1 : -1;
+            continue;
+        }
+        float lx = axis(p, SDL_CONTROLLER_AXIS_LEFTX);
+        float zone = bindings::deadzone();
+        if (lx > zone) dir = 1;
+        else if (lx < -zone) dir = -1;
+    }
+    return dir;
+}
 
 }
 }
@@ -962,6 +1033,7 @@ extern "C" void medecomp_pause_button(midp::Graphics* g, GameScreen* screen) {
 
 extern "C" void medecomp_balance_meter(midp::Graphics* g, GameScreen* screen) {
     using namespace port::platform;
+    if (!balanceMeterSetting()) return;
     if (!screen || screen->m_type != GameScreen::TYPE_SINGLE || !onBalance(0) || screen != screenOf(0)) return;
     if (!screen->m_player) return;
     float lean = screen->m_player->getAccelerometerTilt(true);
@@ -989,13 +1061,15 @@ extern "C" void medecomp_balance_meter(midp::Graphics* g, GameScreen* screen) {
     if (app) g->setClip(0, 0, app->getWidth(), app->getHeight());
     g->setColor(0, 0, 0, 160);
     g->fillRect(rx, ry, rw, rh);
-    int danger = bw * 8 / 100;
     int dx, dy, dw, dh;
-    bounds(x0, y0, danger, bh, &dx, &dy, &dw, &dh);
-    g->setColor(236, 0, 0, 220);
-    g->fillRect(dx, dy, dw, dh);
-    bounds(x0 + bw - danger, y0, danger, bh, &dx, &dy, &dw, &dh);
-    g->fillRect(dx, dy, dw, dh);
+    if (screen->m_player->getState() == GameObjectPlayer::STATE_BALANCE_RUNNING) {
+        int danger = bw * 8 / 100;
+        bounds(x0, y0, danger, bh, &dx, &dy, &dw, &dh);
+        g->setColor(236, 0, 0, 220);
+        g->fillRect(dx, dy, dw, dh);
+        bounds(x0 + bw - danger, y0, danger, bh, &dx, &dy, &dw, &dh);
+        g->fillRect(dx, dy, dw, dh);
+    }
     int mark = x0 + bw / 2 + int(lean * (bw / 2 - 4));
     bounds(mark - 2, y0 - 3, 4, bh + 6, &dx, &dy, &dw, &dh);
     g->setColor(255, 255, 255, 255);

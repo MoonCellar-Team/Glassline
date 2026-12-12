@@ -72,6 +72,111 @@ bool s_russian;
 bool s_arrowGlyph;
 const char* L(const char* ru, const char* en) { return s_russian ? ru : en; }
 
+#ifdef __ANDROID__
+struct TextureFolder {
+    std::mutex mu;
+    enum class Stage { Idle, Picking, Syncing } stage = Stage::Idle;
+    std::string uri;
+    bool picked = false;
+    bool synced = false;
+    std::string report;
+    std::string message;
+};
+TextureFolder s_textures;
+bool s_playAfterTextures = false;
+
+std::string textureFolderMessage(const std::string& report) {
+    if (report.rfind("ok\t", 0) != 0) {
+        if (report == "denied")
+            return L("Нет доступа к папке — выберите её снова", "No access to the folder — pick it again");
+        return std::string(L("Не удалось прочитать папку: ", "Could not read the folder: ")) +
+               (report.rfind("error:", 0) == 0 ? report.substr(6) : report);
+    }
+    std::string parts[4];
+    size_t at = 3;
+    for (int n = 0; n < 4 && at <= report.size(); n++) {
+        size_t tab = report.find('\t', at);
+        parts[n] = report.substr(at, tab == std::string::npos ? std::string::npos : tab - at);
+        if (tab == std::string::npos) break;
+        at = tab + 1;
+    }
+    int copied = atoi(parts[2].c_str()), total = atoi(parts[3].c_str());
+    std::string message;
+    if (total == 0) {
+        message = std::string(L("В папке «", "No PNG files in \"")) + parts[0] + (s_russian ? "» нет PNG" : "\"");
+    } else {
+        message = std::string(L("Свои текстуры: ", "Custom textures: ")) + std::to_string(total) +
+                  L(" PNG из «", " PNG from \"") + parts[0] + (s_russian ? "»" : "\"");
+        if (copied > 0 && copied < total) message += L(" — обновлено ", " — updated ") + std::to_string(copied);
+    }
+    if (!parts[1].empty()) message += "\n" + std::string(L("Папка: ", "Folder: ")) + parts[1];
+    return message;
+}
+
+void startTextureSync(const std::string& uri) {
+    {
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        s_textures.stage = TextureFolder::Stage::Syncing;
+        s_textures.message.clear();
+    }
+    std::thread([uri] {
+        std::string report = port::platform::androidSyncTextures(uri, port::gfx::texturesDir());
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        s_textures.report = report;
+        s_textures.synced = true;
+    }).detach();
+}
+
+void chooseTextureFolder() {
+    {
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        if (s_textures.stage != TextureFolder::Stage::Idle) return;
+        s_textures.stage = TextureFolder::Stage::Picking;
+        s_textures.message.clear();
+    }
+    std::thread([] {
+        std::string uri = port::platform::androidPickFolder();
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        s_textures.uri = uri;
+        s_textures.picked = true;
+    }).detach();
+}
+
+void textureFolderFrame() {
+    std::string uri;
+    bool picked = false, synced = false;
+    {
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        picked = s_textures.picked;
+        synced = s_textures.synced;
+        uri = s_textures.uri;
+        s_textures.picked = s_textures.synced = false;
+    }
+    if (picked) {
+        if (uri.empty()) {
+            std::lock_guard<std::mutex> lock(s_textures.mu);
+            s_textures.stage = TextureFolder::Stage::Idle;
+            s_textures.message = L("Папка не выбрана", "No folder selected");
+        } else {
+            port::platform::settings::set("textures_folder", uri);
+            port::platform::settings::save();
+            startTextureSync(uri);
+        }
+    }
+    if (synced) {
+        std::string report;
+        {
+            std::lock_guard<std::mutex> lock(s_textures.mu);
+            report = s_textures.report;
+        }
+        std::string message = textureFolderMessage(report);
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        s_textures.stage = TextureFolder::Stage::Idle;
+        s_textures.message = message;
+    }
+}
+#endif
+
 bool russianSystem() {
     for (const char* var : {"MEDECOMP_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
         const char* v = getenv(var);
@@ -459,6 +564,14 @@ void languageSection(std::string* language, float scale) {
 
 std::string s_hdGame;
 
+inline bool compactButton(const char* label) {
+#ifdef __ANDROID__
+    return ImGui::Button(label, ImVec2(0, ImGui::GetFrameHeight()));
+#else
+    return ImGui::SmallButton(label);
+#endif
+}
+
 void hdSection(float scale) {
     namespace hd = port::platform::hd;
     hd::Status st = hd::status();
@@ -467,7 +580,7 @@ void hdSection(float scale) {
         std::string count = st.total ? std::to_string(st.done) + " / " + std::to_string(st.total) : "";
         ImGui::ProgressBar(part, ImVec2(260 * scale, 0), count.c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton(L("Стоп", "Stop"))) hd::stop(false);
+        if (compactButton(L("Стоп", "Stop"))) hd::stop(false);
         ImGui::TextDisabled("%s", st.stage.c_str());
         return;
     }
@@ -489,10 +602,11 @@ struct Screen {
 
 std::string modeText(int w, int h) { return std::to_string(w) + "×" + std::to_string(h); }
 
-void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpness, bool* wide, int* render, int* filter,
+void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpness, bool* wide,
+                port::platform::RenderResolution* render, int* filter,
                 int* msaa, bool* pack, int* post, float* postStrength, int* ssao, bool* godRays, bool* motionBlur,
-                bool* ssr, float* ssrStrength, bool* shadows, bool* flare, int* grade, bool* taa, Screen* screen,
-                float scale) {
+                bool* ssr, float* ssrStrength, bool* shadows, bool* flare, int* grade, bool* taa, float* taaStrength,
+                bool* smaa, Screen* screen, float scale) {
     using port::platform::WindowMode;
     mcui::SectionTitle(L("Графика", "Graphics"));
     if (ImGui::RadioButton("Original", *original)) *original = true;
@@ -686,6 +800,8 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     };
     const UpscaleOption upscales[] = {
         {Upscale::Fsr, "AMD FSR 1.0", L("чётко, края без лесенки", "sharp, smooth edges")},
+        {Upscale::Temporal, L("Временное (FSR 2-подобное)", "Temporal (FSR 2-like)"),
+         L("мелкая деталь на бегу, цена — кадр истории", "fine detail in motion, costs a history frame")},
         {Upscale::Linear, L("Билинейное", "Bilinear"), L("мягко, как раньше", "soft, as before")},
         {Upscale::Nearest, L("По целым пикселям", "Integer pixels"), L("пиксели квадратами, поля шире", "square pixels, wider borders")},
     };
@@ -699,7 +815,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         ImGui::EndCombo();
     }
     launcherHelp(chosen->note);
-    ImGui::BeginDisabled(*upscale != int(Upscale::Fsr));
+    ImGui::BeginDisabled(*upscale != int(Upscale::Fsr) && *upscale != int(Upscale::Temporal));
     ImGui::SetNextItemWidth(220 * scale);
     ImGui::SliderFloat(L("Резкость", "Sharpness"), sharpness, 0.0f, 1.0f, "%.2f");
     ImGui::EndDisabled();
@@ -708,22 +824,49 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         const char* name;
     };
     const RenderOption renders[] = {
-        {100, L("Как у окна", "Same as the window")},
-        {75, "75 %"},
-        {50, "50 %"},
+        {100, L("Как у окна", "Same as the window")}, {90, "90 %"}, {80, "80 %"}, {75, "75 %"},
+        {67, "67 %"},                                   {60, "60 %"}, {50, "50 %"}, {40, "40 %"},
+        {33, "33 %"},                                   {25, "25 %"},
         {0, L("Как на iPad (768×1024)", "As on the iPad (768×1024)")},
     };
+    const bool own = render->width > 0 && render->height > 0;
     const RenderOption* render0 = &renders[0];
     for (const RenderOption& o : renders)
-        if (o.percent == *render) render0 = &o;
+        if (!own && o.percent == render->percent) render0 = &o;
+    const std::string renderName = own
+                                       ? std::string(L("Своё — ", "Custom — ")) + modeText(render->width, render->height)
+                                       : std::string(render0->name);
     ImGui::BeginDisabled(*upscale == int(Upscale::Nearest));
     ImGui::SetNextItemWidth(260 * scale);
-    if (ImGui::BeginCombo(L("Внутреннее разрешение", "Render resolution"), render0->name)) {
+    if (ImGui::BeginCombo(L("Внутреннее разрешение", "Render resolution"), renderName.c_str())) {
         for (const RenderOption& o : renders)
-            if (ImGui::Selectable(o.name, &o == render0)) *render = o.percent;
+            if (ImGui::Selectable(o.name, !own && o.percent == render->percent)) {
+                render->percent = o.percent;
+                render->width = render->height = 0;
+            }
+        if (ImGui::Selectable(L("Своё разрешение…", "Custom…"), own)) {
+            if (!own) {
+                render->percent = 0;
+                render->width = port::platform::kScreenWidth;
+                render->height = port::platform::kScreenHeight;
+            }
+        }
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
+    if (own) {
+        int w = render->width, h = render->height;
+        ImGui::SetNextItemWidth(150 * scale);
+        if (ImGui::InputInt(L("Ширина", "Width"), &w, 16, 64)) render->width = std::max(320, std::min(w, 8192));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(150 * scale);
+        if (ImGui::InputInt(L("Высота", "Height"), &h, 16, 64)) render->height = std::max(240, std::min(h, 8192));
+        launcherHelp(L("буфер впишется в этот размер с пропорциями кадра, не больше окна и не меньше 320×240",
+                       "the buffer fits this size keeping the frame's aspect, no bigger than the window, at least 320×240"));
+    } else {
+        launcherHelp(L("меньше окна — недостающее добирает увеличение кадра",
+                       "below the window — upscaling fills the rest"));
+    }
 
     mcui::SectionTitle(L("Качество 3D", "3D quality"));
     struct FilterOption {
@@ -759,8 +902,24 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
             if (ImGui::Selectable(o.name, &o == msaa0)) *msaa = o.samples;
         ImGui::EndCombo();
     }
+    const bool temporalUpscale = *upscale == int(Upscale::Temporal);
+    ImGui::BeginDisabled(temporalUpscale);
     mcui::Toggle(L("Сглаживание TAA", "TAA anti-aliasing"), taa);
-    launcherHelp(L("решётки и провода без мерцания, кадр чуть мягче", "no shimmer on grates and wires, slightly softer"));
+    ImGui::EndDisabled();
+    if (temporalUpscale)
+        launcherHelp(L("временное увеличение копит кадр само — TAA при нём не нужен",
+                       "temporal upscaling accumulates the frame itself — TAA is not used"));
+    else
+        launcherHelp(L("решётки и провода без мерцания, кадр чуть мягче", "no shimmer on grates and wires, slightly softer"));
+    ImGui::BeginDisabled(!*taa);
+    ImGui::SetNextItemWidth(220 * scale);
+    ImGui::SliderFloat(L("Сила TAA", "TAA strength"), taaStrength, 0.0f, 1.0f, "%.2f");
+    ImGui::EndDisabled();
+    launcherHelp(L("больше — чище стоящая картинка и мягче движение; меньше — резче движущийся кадр",
+                   "higher — cleaner still frames, softer motion; lower — sharper motion"));
+    mcui::Toggle(L("Сглаживание SMAA", "SMAA anti-aliasing"), smaa);
+    launcherHelp(L("ищет края по кадру и сглаживает их: решётки и провода без ступенек, кадр не мылит",
+                   "finds edges in the frame and smooths them: no stair-stepping on grates and wires, no blur"));
     const char* posts[] = {L("Как на iPad", "As on the iPad"), L("Улучшенная", "Enhanced")};
     ImGui::SetNextItemWidth(260 * scale);
     ImGui::Combo(L("Постобработка", "Post-processing"), post, posts, 2);
@@ -811,11 +970,26 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     ImGui::Combo(L("Цветокоррекция", "Color grading"), grade, grades, 4);
     mcui::Toggle(L("Свои текстуры", "Custom textures"), pack);
     ImGui::SameLine();
-    if (ImGui::SmallButton(L("Папка", "Folder"))) {
+    if (compactButton(L("Папка", "Folder"))) {
+#ifdef __ANDROID__
+        chooseTextureFolder();
+#else
         std::string dir = port::gfx::texturesDir();
         mkdir(dir.c_str(), 0755);
         port::platform::openURL(("file://" + dir).c_str());
+#endif
     }
+#ifdef __ANDROID__
+    {
+        std::lock_guard<std::mutex> lock(s_textures.mu);
+        if (!s_textures.message.empty())
+            ImGui::TextWrapped("%s", s_textures.message.c_str());
+        else if (s_textures.stage == TextureFolder::Stage::Picking)
+            ImGui::TextDisabled("%s", L("Выберите папку с PNG…", "Pick the folder with PNG files…"));
+        else if (s_textures.stage == TextureFolder::Stage::Syncing)
+            ImGui::TextDisabled("%s", L("Копирую PNG из папки…", "Copying PNG files…"));
+    }
+#endif
     launcherHelp(L("PNG по имени-хэшу текстуры; оригиналы выгружает medecomp --dump-textures",
                                 "PNG named by the texture hash; medecomp --dump-textures dumps the originals"));
     ImGui::EndDisabled();
@@ -829,7 +1003,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     if (ImGui::Button(L("Сбросить настройки экрана", "Reset display settings"))) {
         namespace settings = port::platform::settings;
         for (const char* key : {"graphics", "window", "fullscreen", "fps", "upscale", "sharpness", "widescreen", "render",
-                                "texture_filter", "msaa", "texture_pack", "post", "post_strength", "ssao", "god_rays", "motion_blur", "ssr", "ssr_strength", "runner_shadows", "lens_flare", "grade", "taa", "display",
+                                "texture_filter", "msaa", "texture_pack", "post", "post_strength", "ssao", "god_rays", "motion_blur", "ssr", "ssr_strength", "runner_shadows", "lens_flare", "grade", "taa", "taa_strength", "smaa", "display",
                                 "resolution", "vsync", "video_driver"})
             settings::erase(key);
         *original = port::platform::originalGraphics();
@@ -838,7 +1012,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         *upscale = int(port::platform::upscaleSetting());
         *sharpness = port::platform::sharpnessSetting();
         *wide = port::platform::widescreenSetting();
-        *render = port::platform::renderSetting();
+        *render = port::platform::renderResolution();
         *filter = port::platform::textureFilterSetting();
         *msaa = port::platform::msaaSetting();
         *pack = port::gfx::texturePackSetting();
@@ -853,6 +1027,8 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
         *flare = port::platform::lensFlareSetting();
         *grade = port::platform::gradeSetting();
         *taa = port::platform::taaSetting();
+        *taaStrength = port::platform::taaStrengthSetting();
+        *smaa = port::platform::smaaSetting();
         screen->display = port::platform::displaySetting();
         screen->width = screen->height = 0;
         port::platform::resolutionSetting(&screen->width, &screen->height);
@@ -2061,10 +2237,27 @@ void touchControls() {
 
 void controlsTab() {
     using port::platform::bindings::Action;
+    const bool platformer = port::platform::platformerModeSetting();
     mcui::SectionTitle(L("Управление", "Controls"));
+    if (platformer) {
+        ImGui::TextWrapped("%s", L("Режим «обычный платформер» включён: в забеге Фейт бежит, пока держат "
+                                  "влево или вправо, и останавливается, когда отпускают; прыжок — вверх, "
+                                  "Space или кнопка тапа. Касания и мышь в забеге выключены, меню, окна и "
+                                  "подсказки работают как обычно. На балке, тросе и склоне наклон — как раньше.",
+                                  "Platformer mode is on: in a run Faith runs while left or right is held and "
+                                  "stops when released; jump is up, Space or the tap button. Touch and mouse "
+                                  "are off during a run; menus, popups and hints work as usual. On beams, "
+                                  "ziplines and slopes tilt works as before."));
+        ImGui::Spacing();
+    }
     if (port::platform::defaultTouchInput()) {
-        ImGui::TextWrapped("%s", L("Проводите пальцем в нужную сторону: вверх — прыжок, вниз — подкат или спуск, влево и вправо — бег. Касание экрана останавливает Фейт. Пауза — кнопкой в углу или свайпом вниз двумя пальцами. Наклоняйте устройство для равновесия.",
-                                  "Swipe in the direction you need: up to jump, down to slide or drop, left and right to run. Tap the screen to stop Faith. Pause with the corner button or a two-finger downward swipe. Tilt the device to balance."));
+        ImGui::TextWrapped("%s", platformer
+            ? L("Касания в забеге выключены: бег и прыжок — клавиатурой и геймпадом. В меню, окнах и "
+                "подсказках касание работает как обычно.",
+                "Touch is off during a run: run and jump with the keyboard and gamepad. In menus, popups "
+                "and hints touch works as usual.")
+            : L("Проводите пальцем в нужную сторону: вверх — прыжок, вниз — подкат или спуск, влево и вправо — бег. Касание экрана останавливает Фейт. Пауза — кнопкой в углу или свайпом вниз двумя пальцами. Наклоняйте устройство для равновесия.",
+                "Swipe in the direction you need: up to jump, down to slide or drop, left and right to run. Tap the screen to stop Faith. Pause with the corner button or a two-finger downward swipe. Tilt the device to balance."));
         touchControls();
         if (!ImGui::CollapsingHeader(L("Клавиатура и геймпад", "Keyboard and gamepad"))) return;
     } else if (ImGui::CollapsingHeader(L("Сенсорное управление", "Touch controls"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -2094,6 +2287,12 @@ void controlsTab() {
         L("Наклон вправо", "Tilt right"),
         L("Пауза", "Pause"),
     };
+    if (platformer) {
+        names[port::platform::bindings::ActUp] = L("Вверх — прыжок", "Up — jump");
+        names[port::platform::bindings::ActLeft] = L("Влево — бег", "Left — run");
+        names[port::platform::bindings::ActRight] = L("Вправо — бег", "Right — run");
+        names[port::platform::bindings::ActTap] = L("Тап — прыжок", "Tap — jump");
+    }
     bool wait = port::platform::bindings::capturing();
     int which = port::platform::bindings::captureAction();
     bool waitPad = port::platform::bindings::capturePad();
@@ -2366,16 +2565,19 @@ void touchScroll(float scale) {
         scrollWindow = 0;
         return;
     }
-    ImGuiID window = ImGui::GetCurrentWindow()->ID;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    if ((window->ScrollbarY && ImGui::GetWindowScrollbarRect(window, ImGuiAxis_Y).Contains(io.MousePos)) ||
+        (window->ScrollbarX && ImGui::GetWindowScrollbarRect(window, ImGuiAxis_X).Contains(io.MousePos)))
+        return;
     if (!scrollWindow) {
         if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
             return;
         ImVec2 drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 0.0f);
         if (fabsf(drag.y) < 12.0f * scale || fabsf(drag.y) < fabsf(drag.x)) return;
-        scrollWindow = window;
+        scrollWindow = window->ID;
         ImGui::ClearActiveID();
     }
-    if (scrollWindow == window) ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
+    if (scrollWindow == window->ID) ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
 }
 
 void loadingScreen(float scale, Uint32 ms, bool syncing) {
@@ -2452,8 +2654,11 @@ bool runWindow(std::string* path) {
         scale = std::max(1.0f, std::min(scale, fit));
     }
 #ifdef __ANDROID__
-    scale = 0.8f * std::max(1.0f, std::min(port::platform::displayScale(window, pixelW),
-                                    std::min(std::max(pixelW, pixelH) / 900.0f, std::min(pixelW, pixelH) / 600.0f)));
+    const float mobileDensity = port::platform::androidDensity();
+    const float compact = 0.8f * std::max(1.0f, std::min(port::platform::displayScale(window, pixelW),
+                                        std::min(std::max(pixelW, pixelH) / 900.0f, std::min(pixelW, pixelH) / 600.0f)));
+    const float readable = std::min(0.8f * mobileDensity, std::max(pixelW, pixelH) / 780.0f);
+    scale = std::max(compact, readable);
 #elif defined(__EMSCRIPTEN__)
     scale = 0.8f * std::max(1.0f, std::min(createW / 900.0f, createH / 600.0f));
     (void)userResized;
@@ -2497,6 +2702,18 @@ bool runWindow(std::string* path) {
     ImGui::GetCurrentContext()->ConfigNavWindowingKeyPrev = 0;
     if (!loadLauncherFont()) s_russian = false;
     mcui::ApplyStyle(scale);
+#ifdef __ANDROID__
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        const float text = mcui::kTextBody * scale;
+        const float control = 40.0f * mobileDensity;
+        if (text + style.FramePadding.y * 2 < control) style.FramePadding.y = (control - text) * 0.5f;
+        const float frame = text + style.FramePadding.y * 2;
+        const float slack = ImMax(0.0f, 48.0f * mobileDensity - frame) * 0.5f;
+        style.TouchExtraPadding.y = ImMin(slack, 4.0f * mobileDensity);
+        style.ScrollbarSize = ImMax(style.ScrollbarSize, 20.0f * mobileDensity);
+    }
+#endif
     ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer2_Init(renderer);
     s_logoText = loadBrandTexture(renderer, "logo-text.png");
@@ -2527,7 +2744,7 @@ bool runWindow(std::string* path) {
     int upscale = int(port::platform::upscaleSetting());
     float sharpness = port::platform::sharpnessSetting();
     bool wide = port::platform::widescreenSetting();
-    int render = port::platform::renderSetting();
+    port::platform::RenderResolution render = port::platform::renderResolution();
     int filter = port::platform::textureFilterSetting();
     int msaa = port::platform::msaaSetting();
     bool pack = port::gfx::texturePackSetting();
@@ -2543,6 +2760,8 @@ bool runWindow(std::string* path) {
     bool flare = port::platform::lensFlareSetting();
     int grade = port::platform::gradeSetting();
     bool taa = port::platform::taaSetting();
+    float taaStrength = port::platform::taaStrengthSetting();
+    bool smaa = port::platform::smaaSetting();
     std::string language = port::platform::settings::get("language", "auto");
     Screen screen;
     screen.display = port::platform::displaySetting();
@@ -2561,6 +2780,12 @@ bool runWindow(std::string* path) {
     s_account->server = port::online::serverUrl();
     if (!port::online::token().empty()) checkAccount(port::online::token());
     else if (getenv("MEDECOMP_LAUNCHER_SIGNIN")) startSignIn(false);
+#ifdef __ANDROID__
+    {
+        const std::string folder = port::platform::settings::get("textures_folder", "");
+        if (!folder.empty()) startTextureSync(folder);
+    }
+#endif
     bool play = false, quit = false, focusPlay = status.ok;
     const char* shot = getenv("MEDECOMP_LAUNCHER_SHOT");
     int startTab = getenv("MEDECOMP_LAUNCHER_TAB") ? atoi(getenv("MEDECOMP_LAUNCHER_TAB")) : 0;
@@ -2634,6 +2859,9 @@ bool runWindow(std::string* path) {
                     port::platform::heroine::picked(kind == dialog::Png, picked);
             }
         }
+#ifdef __ANDROID__
+        textureFolderFrame();
+#endif
         finishDownload(buf, sizeof buf, &status, checked);
         if (checked != buf) {
             checked = buf;
@@ -2693,15 +2921,26 @@ bool runWindow(std::string* path) {
         safeBottom = float(MAIN_THREAD_EM_ASM_DOUBLE({ return document.getElementById("safe-area").getBoundingClientRect().height; }));
 #endif
         const ImGuiStyle& layout = ImGui::GetStyle();
+        float contentPadX = layout.WindowPadding.x;
+        float contentPadTop = layout.WindowPadding.y;
+        float contentPadBottom = fixedFooter ? 6.0f * scale : layout.WindowPadding.y;
+#ifdef __ANDROID__
+        int insetLeft = 0, insetTop = 0, insetRight = 0, insetBottom = 0;
+        port::platform::androidWindowInsets(&insetLeft, &insetTop, &insetRight, &insetBottom);
+        const float edge = 20.0f * mobileDensity;
+        contentPadX = std::max(layout.WindowPadding.x, float(std::max(insetLeft, insetRight)) + edge);
+        contentPadTop = std::max(layout.WindowPadding.y, float(insetTop) + edge);
+        contentPadBottom = float(insetBottom) + edge;
+#endif
         const float buttonHeight = ImGui::GetFrameHeight() + (fixedFooter ? 0.0f : 8 * scale);
         const float playWidth = (fixedFooter ? 120.0f : 160.0f) * scale;
-        const float bottomPadding = fixedFooter ? 6 * scale : layout.WindowPadding.y;
+        const float bottomPadding = contentPadBottom;
         const float footer = buttonHeight + layout.ItemSpacing.y * 2 + 1;
         std::string summary = status.text.substr(0, status.text.find('\n'));
         if (!status.ok && !checked.empty()) summary = L("Копия игры не подходит — вкладка «Игра»",
                                                         "The game copy does not fit — see the Game tab");
         if (copyingGame) summary = L("Копирую игру в хранилище браузера…", "Copying the game into browser storage…");
-        const float availableWidth = io.DisplaySize.x - layout.WindowPadding.x * 2;
+        const float availableWidth = io.DisplaySize.x - contentPadX * 2;
         const float besideButton = availableWidth - playWidth - layout.ItemSpacing.x;
         const bool stackFooter = besideButton < 220 * scale;
         const float summaryHeight = ImGui::CalcTextSize(summary.c_str(), nullptr, false,
@@ -2713,11 +2952,11 @@ bool runWindow(std::string* path) {
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
         if (fullScroll && !fixedFooter) launcherFlags &= ~ImGuiWindowFlags_NoScrollbar;
         if (fixedFooter) launcherFlags |= ImGuiWindowFlags_NoScrollWithMouse;
-        if (fixedFooter) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(layout.WindowPadding.x, bottomPadding));
+        if (fixedFooter) ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(contentPadX, bottomPadding));
         ImGui::Begin("##launcher", nullptr, launcherFlags);
         if (fixedFooter) {
             ImGui::PopStyleVar();
-            ImGui::SetCursorPosY(layout.WindowPadding.y);
+            ImGui::SetCursorPosY(contentPadTop);
             ImGui::BeginChild("##launcher-content", ImVec2(0, std::max(1.0f, footerTop - ImGui::GetCursorPosY() - layout.ItemSpacing.y)),
                               ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
         }
@@ -2913,6 +3152,43 @@ bool runWindow(std::string* path) {
                                                "По сети замедления нет. Применяется при запуске игры.",
                                                "Slows time and zooms the camera during attacks, including the boss fight. "
                                                "Online play has no slow motion. Applies when the game starts."));
+                    static bool balanceDrift = port::platform::balanceDriftSetting();
+                    if (mcui::Toggle(L("Баланс: наклон копится", "Balance: lean builds up"), &balanceDrift)) {
+                        port::platform::setBalanceDriftSetting(balanceDrift);
+                        port::platform::settings::save();
+                    }
+                    launcherHelp(L("Выключено — как на iPad: наклон сразу следует за клавишами, стиком или датчиком. "
+                                               "Включено — наклон копится: пока держат, он уходит от центра, а на балке "
+                                               "и сам растёт — без поправки Faith падает за пару секунд.",
+                                               "Off — as on the iPad: lean follows the keys, stick or sensor directly. "
+                                               "On — lean builds up while held, and on beams it grows on its own: "
+                                               "without a correction Faith falls in a couple of seconds."));
+                    static bool balanceMeter = port::platform::balanceMeterSetting();
+                    if (mcui::Toggle(L("Индикатор баланса", "Balance meter"), &balanceMeter)) {
+                        port::platform::setBalanceMeterSetting(balanceMeter);
+                        port::platform::settings::save();
+                    }
+                    launcherHelp(L("Полоса наклона на балке, тросе и при спуске со склона: куда кренится Faith. Красные "
+                                               "края — порог падения, он есть только на балке; на тросе и склоне наклон "
+                                               "меняет скорость. На полосе — назначенные клавиши влево/вправо и наклона.",
+                                               "A lean bar on beams, ziplines and downhill slopes: which way Faith leans. Red "
+                                               "edges are the fall threshold, which only beams have; on ziplines and slopes "
+                                               "lean changes speed. It labels the assigned left/right and tilt keys."));
+                    static bool platformer = port::platform::platformerModeSetting();
+                    if (mcui::Toggle(L("Режим «обычный платформер»", "Platformer mode"), &platformer)) {
+                        port::platform::setPlatformerModeSetting(platformer);
+                        port::platform::settings::save();
+                    }
+                    launcherHelp(L("Управление как в обычном платформере: Faith бежит, пока держат влево или вправо, "
+                                               "и останавливается, когда отпускают; прыжок — Space или вверх. Свайпы, "
+                                               "тап-стоп и касания в забеге выключены — работают клавиатура и геймпад, "
+                                               "а меню, окна и подсказки остаются. Наклон на балке, тросе и склоне — "
+                                               "прежний. Отключён — управление как на iPad.",
+                                               "Platformer-style controls: Faith runs while left or right is held and "
+                                               "stops when released; jump is Space or up. Swipes, tap-to-stop and touch "
+                                               "are off during a run — keyboard and gamepad work, while menus, popups "
+                                               "and hints stay. Tilt on beams, ziplines and slopes is unchanged. "
+                                               "Off — the usual iPad controls."));
                 }
                 {
                     static bool splash = port::platform::splashSetting();
@@ -2921,6 +3197,15 @@ bool runWindow(std::string* path) {
                         port::platform::setSplashSetting(splash);
                     launcherHelp(L("1,5 с перед заставками игры, любая кнопка пропускает",
                                                 "1.5 s before the game's own splash, any button skips it"));
+                    static bool skipSplash = port::platform::skipSplashSetting();
+                    if (mcui::Toggle(L("Пропускать заставку", "Skip splash"), &skipSplash)) {
+                        port::platform::setSkipSplashSetting(skipSplash);
+                        port::platform::settings::save();
+                    }
+                    launcherHelp(L("Заставка EA идёт, пока грузится игра: первое нажатие, тап или кнопка геймпада "
+                                               "закрывают её сразу, загрузка продолжается. Выключено — заставка идёт свои 3 с.",
+                                               "The EA splash shows while the game loads: the first key, tap or gamepad button "
+                                               "closes it at once and loading goes on. Off — the splash runs its 3 s."));
                     static bool checkUpdates = port::platform::settings::get("check_updates", "on") != "off";
                     if (mcui::Toggle(L("Проверять обновления", "Check for updates"), &checkUpdates)) {
                         port::platform::settings::set("check_updates", checkUpdates ? "on" : "off");
@@ -2938,7 +3223,7 @@ bool runWindow(std::string* path) {
                 break;
             }
             case 1:
-                displayTab(&original, &mode, &fps, &upscale, &sharpness, &wide, &render, &filter, &msaa, &pack, &post, &postStrength, &ssao, &godRays, &motionBlur, &ssr, &ssrStrength, &shadows, &flare, &grade, &taa, &screen, scale);
+                displayTab(&original, &mode, &fps, &upscale, &sharpness, &wide, &render, &filter, &msaa, &pack, &post, &postStrength, &ssao, &godRays, &motionBlur, &ssr, &ssrStrength, &shadows, &flare, &grade, &taa, &taaStrength, &smaa, &screen, scale);
                 break;
             case 2: controlsTab(); break;
             case 3: soundTab(&sound, scale); break;
@@ -2954,7 +3239,7 @@ bool runWindow(std::string* path) {
         if (fixedFooter) {
             ImGui::Dummy(ImVec2(0, layout.ItemSpacing.y));
             ImGui::EndChild();
-            ImGui::SetCursorPosY(footerTop);
+            ImGui::SetCursorPos(ImVec2(contentPadX, footerTop));
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y - layout.ItemSpacing.y / 2),
                                                 ImVec2(at.x + availableWidth, at.y - layout.ItemSpacing.y / 2),
@@ -3014,6 +3299,15 @@ bool runWindow(std::string* path) {
         if (port::platform::heroine::previewRequested()) play = true;
 #endif
         if (quit) play = false;
+#ifdef __ANDROID__
+        if (play && s_textures.stage == TextureFolder::Stage::Syncing) {
+            s_playAfterTextures = true;
+            play = false;
+        } else if (!play && s_playAfterTextures && s_textures.stage == TextureFolder::Stage::Idle && status.ok) {
+            s_playAfterTextures = false;
+            play = true;
+        }
+#endif
         aboutWindow(scale);
         ImGui::End();
 
@@ -3206,7 +3500,7 @@ bool runWindow(std::string* path) {
         port::platform::setFrameRateSetting(fps);
         port::platform::setUpscaleSetting(port::platform::Upscale(upscale), sharpness);
         port::platform::setWidescreenSetting(wide);
-        port::platform::setRenderSetting(render);
+        port::platform::setRenderResolution(render);
         port::platform::setTextureFilterSetting(filter);
         port::platform::setMsaaSetting(msaa);
         port::gfx::setTexturePackSetting(pack);
@@ -3219,6 +3513,8 @@ bool runWindow(std::string* path) {
         port::platform::setLensFlareSetting(flare);
         port::platform::setGradeSetting(grade);
         port::platform::setTaaSetting(taa);
+        port::platform::setTaaStrengthSetting(taaStrength);
+        port::platform::setSmaaSetting(smaa);
         port::platform::setOriginalGraphics(original);
         port::platform::settings::set("language", language);
         port::platform::setDisplaySetting(screen.display);
@@ -3403,6 +3699,44 @@ void syncOnExit() {
     fprintf(stderr, "medecomp: облако после игры — %s\n", skip ? "не дождались (отправится при следующем запуске)" : "готово");
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+bool screenAvailable() {
+    const char* driver = getenv("SDL_VIDEODRIVER");
+    if (driver && (strcmp(driver, "offscreen") == 0 || strcmp(driver, "dummy") == 0)) return false;
+    const char* display = getenv("DISPLAY");
+    const char* wayland = getenv("WAYLAND_DISPLAY");
+    if ((display && *display) || (wayland && *wayland)) return true;
+    const char* run = getenv("XDG_RUNTIME_DIR");
+    if (!run || !*run) return false;
+    for (int i = 0; i < 8; i++) {
+        struct stat st;
+        if (stat((std::string(run) + "/wayland-" + std::to_string(i)).c_str(), &st) == 0) return true;
+    }
+    return false;
+}
+#endif
+
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+bool launcherScreen() {
+    static const char* kChecks[] = {"MEDECOMP_LAUNCHER_SHOT", "MEDECOMP_LAUNCHER_TAB", "MEDECOMP_LAUNCHER_KEYS",
+                                    "MEDECOMP_LAUNCHER_SCROLL", "MEDECOMP_LAUNCHER_ABOUT", "MEDECOMP_LAUNCHER_SIGNIN",
+                                    "MEDECOMP_LAUNCHER_CLOUD", "MEDECOMP_LAUNCHER_BROWSE",
+                                    "MEDECOMP_LAUNCHER_DOWNLOAD", "MEDECOMP_LAUNCHER_LEVEL", "MEDECOMP_HEROINE_OPEN"};
+    bool wanted = false;
+    for (const char* check : kChecks)
+        if (getenv(check)) wanted = true;
+    return wanted || screenAvailable();
+}
+#endif
+
+bool headlessRun() {
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+    return !screenAvailable();
+#else
+    return false;
+#endif
+}
+
 bool chooseGame(int argc, char** argv) {
     s_russian = russianSystem();
 #ifdef MEDECOMP_VERSION
@@ -3439,7 +3773,7 @@ bool chooseGame(int argc, char** argv) {
 #if defined(_WIN32) || defined(__APPLE__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     bool display = true;
 #else
-    bool display = getenv("DISPLAY") || getenv("WAYLAND_DISPLAY");
+    bool display = launcherScreen();
 #endif
     if ((skip || scripted || !display) && !force) {
         std::string error = L("копия игры не указана", "no game copy given");

@@ -399,6 +399,17 @@ int main(int argc, char** argv) {
     bundledFonts();
 #endif
     port::platform::applyVideoDriver(false);
+    if (port::platform::headlessRun() && !getenv("MEDECOMP_VIDEO")) {
+        bool silent = false;
+#ifdef _WIN32
+        if (!getenv("ALSOFT_DRIVERS")) _putenv_s("ALSOFT_DRIVERS", "null"), silent = true;
+        if (!getenv("SDL_AUDIODRIVER")) _putenv_s("SDL_AUDIODRIVER", "dummy");
+#else
+        if (!getenv("ALSOFT_DRIVERS")) setenv("ALSOFT_DRIVERS", "null", 1), silent = true;
+        if (!getenv("SDL_AUDIODRIVER")) setenv("SDL_AUDIODRIVER", "dummy", 1);
+#endif
+        if (silent) fprintf(stderr, "medecomp: экрана нет — звук выключен (D9)\n");
+    }
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--sign-in") return port::online::consoleSignIn();

@@ -15,6 +15,8 @@
 #include <string>
 #include <thread>
 
+#include <algorithm>
+
 #include "port/files.h"
 #include "port/platform.h"
 #include "settings.h"
@@ -205,6 +207,59 @@ std::string androidPickFile(const std::string& dir, const char* mime) {
     return result;
 }
 
+std::string androidPickFolder() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return std::string();
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID pick = env->GetStaticMethodID(cls, "pickTextureFolder", "()V");
+    jmethodID picked = env->GetStaticMethodID(cls, "pickedTextureFolder", "()Ljava/lang/String;");
+    std::string result;
+    if (pick && picked) {
+        env->CallStaticVoidMethod(cls, pick);
+        for (;;) {
+            SDL_Delay(100);
+            jstring s = static_cast<jstring>(env->CallStaticObjectMethod(cls, picked));
+            const char* utf = s ? env->GetStringUTFChars(s, nullptr) : nullptr;
+            std::string state = utf ? utf : "-";
+            if (utf) env->ReleaseStringUTFChars(s, utf);
+            if (s) env->DeleteLocalRef(s);
+            if (state.empty()) continue;
+            if (state != "-") result = state;
+            break;
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return result;
+}
+
+std::string androidSyncTextures(const std::string& treeUri, const std::string& dir) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return std::string("error:no activity");
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID sync = env->GetStaticMethodID(cls, "syncTextureFolder",
+                                            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    std::string report = "error:no method";
+    if (sync) {
+        jstring juri = env->NewStringUTF(treeUri.c_str());
+        jstring jdir = env->NewStringUTF(dir.c_str());
+        jstring s = static_cast<jstring>(env->CallStaticObjectMethod(cls, sync, juri, jdir));
+        const char* utf = s ? env->GetStringUTFChars(s, nullptr) : nullptr;
+        if (utf) report = utf;
+        if (utf) env->ReleaseStringUTFChars(s, utf);
+        if (s) env->DeleteLocalRef(s);
+        env->DeleteLocalRef(juri);
+        env->DeleteLocalRef(jdir);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return report;
+}
+
 int androidDisplayRotation() {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -216,6 +271,43 @@ int androidDisplayRotation() {
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
     return r & 3;
+}
+
+void androidWindowInsets(int* left, int* top, int* right, int* bottom) {
+    *left = *top = *right = *bottom = 0;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID insets = env->GetStaticMethodID(cls, "windowInsets", "()[I");
+    jintArray values = insets ? static_cast<jintArray>(env->CallStaticObjectMethod(cls, insets)) : nullptr;
+    if (values && !env->ExceptionCheck()) {
+        jint v[4] = {0, 0, 0, 0};
+        env->GetIntArrayRegion(values, 0, 4, v);
+        if (!env->ExceptionCheck()) {
+            *left = std::max(0, int(v[0]));
+            *top = std::max(0, int(v[1]));
+            *right = std::max(0, int(v[2]));
+            *bottom = std::max(0, int(v[3]));
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (values) env->DeleteLocalRef(values);
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+}
+
+float androidDensity() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return 1.0f;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID density = env->GetStaticMethodID(cls, "displayDensity", "()F");
+    float d = density ? env->CallStaticFloatMethod(cls, density) : 1.0f;
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return d > 0.0f ? d : 1.0f;
 }
 
 std::string androidSaveToDownloads(const std::string& path, const std::string& name, const char* mime) {

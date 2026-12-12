@@ -15,6 +15,8 @@
 #include "game/TextManager.h"
 #include "runtime/midp/ReferenceCounted.h"
 #include "runtime/midp/String.h"
+#include "port/platform.h"
+
 #include "../platform/bindings.h"
 #include "../platform/process.h"
 #include "../platform/touch_device.h"
@@ -209,6 +211,25 @@ std::string token(const std::string& name, bool pad, const std::string& lang) {
         return left + "/" + right;
     }
     return "{" + name + "}";
+}
+
+std::string platformerText(std::string text) {
+    const std::pair<const char*, const char*> replacements[] = {
+        {"Нажмите {tap}, чтобы остановиться", "Отпустите направление, чтобы остановиться"},
+        {"Press {tap} to stop", "Release the direction to stop"},
+        {"Appuie sur {tap} pour t'arrêter", "Relâche la direction pour t'arrêter"},
+        {"Premi {tap} per fermarti", "Rilascia la direzione per fermarti"},
+        {"Drück {tap}, um anzuhalten", "Lass die Richtung los, um anzuhalten"},
+        {"Pulsa {tap} para parar", "Suelta la dirección para parar"},
+    };
+    for (const auto& replacement : replacements) {
+        size_t pos = 0;
+        while ((pos = text.find(replacement.first, pos)) != std::string::npos) {
+            text.replace(pos, strlen(replacement.first), replacement.second);
+            pos += strlen(replacement.second);
+        }
+    }
+    return text;
 }
 
 std::string expand(const std::string& templ, bool pad, const std::string& lang) {
@@ -489,7 +510,8 @@ midp::String* withInputHints(int textId, midp::String* raw, midp::String* locale
         return raw;
     }
 #endif
-    std::string text = expand(hint->text, pad, hint->lang);
+    const std::string source = port::platform::platformerModeSetting() ? platformerText(hint->text) : hint->text;
+    std::string text = expand(source, pad, hint->lang);
     static int logged = -1;
     int mode = pad ? 1 : 0;
     if (logged != mode) {

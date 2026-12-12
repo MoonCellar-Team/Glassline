@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -191,9 +192,19 @@ int dumpTextures() {
 }
 }
 
+extern "C" int medecomp_texture_remaster(void) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char* off = getenv("MEDECOMP_NO_TEXTURE_REMASTER");
+        enabled = !(off && *off && *off != '0');
+    }
+    return enabled;
+}
+
 extern "C" int medecomp_enlarge_sign(const void* data, int size, int width, int height, int format, unsigned target,
                                     int minFilter, int wrapS, int wrapT) {
     using namespace port::gfx;
+    if (!medecomp_texture_remaster()) return 0;
     if (port::platform::originalGraphics() || !data || width < 32 || height < 32) return 0;
     if (minFilter < 0x2700 || minFilter > 0x2703) return 0;
     int side = width > height ? width : height;
@@ -281,7 +292,7 @@ extern "C" int medecomp_enlarge_sign(const void* data, int size, int width, int 
     return 1;
 }
 
-extern "C" int medecomp_sign_sharpen(void) { return port::platform::originalGraphics() ? 0 : 1; }
+extern "C" int medecomp_sign_sharpen(void) { return port::platform::originalGraphics() || !medecomp_texture_remaster() ? 0 : 1; }
 
 extern "C" int medecomp_texture_replace(const void* data, int size, int width, int height, int format, unsigned target) {
     using namespace port::gfx;
@@ -314,5 +325,94 @@ extern "C" int medecomp_texture_replace(const void* data, int size, int width, i
     mipmaps(target);
     fprintf(stderr, "medecomp: своя текстура %s: %dx%d вместо %dx%d\n", name.c_str(), image.width, image.height, width,
             height);
+    return 1;
+}
+
+namespace {
+
+struct AlphaFix {
+    int x0, y0, x1, y1;
+};
+struct TextureFix {
+    uint64_t key;
+    const AlphaFix* rects;
+    int count;
+};
+
+const AlphaFix kWireAlpha[] = {{0, 0, 1024, 1024}};
+const TextureFix kTextureFixes[] = {
+    {0x8cc024907b065b03ull, kWireAlpha, 1},
+};
+
+void unsharpAlpha(uint8_t* rgba, int width, int height, float amount) {
+    std::vector<uint8_t> a(size_t(width) * height);
+    for (int i = 0; i < width * height; i++) a[i] = rgba[size_t(i) * 4 + 3];
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int sum = 0, n = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                int yy = y + dy;
+                if (yy < 0 || yy >= height) continue;
+                for (int dx = -1; dx <= 1; dx++) {
+                    int xx = x + dx;
+                    if (xx < 0 || xx >= width) continue;
+                    sum += a[size_t(yy) * width + xx];
+                    n++;
+                }
+            }
+            float blur = float(sum) / float(n);
+            float v = float(a[size_t(y) * width + x]);
+            v += amount * (v - blur);
+            if (v < 0.0f) v = 0.0f;
+            if (v > 255.0f) v = 255.0f;
+            rgba[size_t(y * width + x) * 4 + 3] = uint8_t(v + 0.5f);
+        }
+    }
+}
+
+void sharpenAlpha(uint8_t* rgba, int width, int x0, int y0, int x1, int y1, float lo, float hi) {
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            uint8_t* p = &rgba[(size_t(y) * width + x) * 4];
+            float t = (p[3] * (1.0f / 255.0f) - lo) / (hi - lo);
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            p[3] = uint8_t(t * 255.0f + 0.5f);
+        }
+    }
+}
+
+}
+
+extern "C" int medecomp_fix_wire_alpha(const void* data, int size, int width, int height, int format, unsigned target) {
+    using namespace port::gfx;
+    if (!medecomp_texture_remaster()) return 0;
+    if (!data || port::platform::originalGraphics()) return 0;
+    if ((format & 255) != 125) return 0;
+    const TextureFix* fix = nullptr;
+    uint64_t key = textureHash(data, size, width, height, unsigned(format));
+    for (const TextureFix& candidate : kTextureFixes)
+        if (candidate.key == key) fix = &candidate;
+    if (!fix) return 0;
+    std::vector<uint8_t> rgba;
+    if (!decodePVRTCTexture(0x8c02, width, height, data, size, &rgba)) return 0;
+    unsharpAlpha(rgba.data(), width, height, 1.6f);
+    for (int i = 0; i < fix->count; i++) {
+        const AlphaFix& r = fix->rects[i];
+        if (r.x0 < 0 || r.y0 < 0 || r.x1 > width || r.y1 > height || r.x0 >= r.x1 || r.y0 >= r.y1) continue;
+        sharpenAlpha(rgba.data(), width, r.x0, r.y0, r.x1, r.y1, 0.35f, 0.65f);
+    }
+    static auto getInteger = reinterpret_cast<void (*)(GLenum, GLint*)>(glProc("glGetIntegerv"));
+    static auto store = reinterpret_cast<void (*)(GLenum, GLint)>(glProc("glPixelStorei"));
+    static auto tex = reinterpret_cast<void (*)(GLenum, GLint, GLint, GLint, GLint, GLint, GLenum, GLenum, const void*)>(
+        glProc("glTexImage2D"));
+    static auto mipmaps = reinterpret_cast<void (*)(GLenum)>(glProc("glGenerateMipmap"));
+    GLint alignment = 4;
+    getInteger(kUnpackAlignment, &alignment);
+    store(kUnpackAlignment, 4);
+    tex(target, 0, GLint(kRGBA), width, height, 0, kRGBA, kUnsignedByte, rgba.data());
+    store(kUnpackAlignment, alignment);
+    mipmaps(target);
+    fprintf(stderr, "medecomp: проволока: правка альфы %dx%d (%d мест)\n", width, height, fix->count);
     return 1;
 }

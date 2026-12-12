@@ -817,6 +817,7 @@ namespace {
 #ifdef MEDECOMP_PORT
 extern "C" int medecomp_anisotropy(void);
 extern "C" int medecomp_texture_replace(const void* data, int size, int width, int height, int format, unsigned target);
+extern "C" int medecomp_fix_wire_alpha(const void* data, int size, int width, int height, int format, unsigned target);
 extern "C" int medecomp_enlarge_sign(const void* data, int size, int width, int height, int format, unsigned target,
                                     int minFilter, int wrapS, int wrapT);
 void setAnisotropy(void (*parameter)(unsigned, unsigned, int), int min) {
@@ -881,6 +882,10 @@ void bindImageTexture(GL* gl, Image2D* image, int target, int mag, int min, int 
         if (!update && !image->isMutable() &&
             medecomp_texture_replace(image->getMipMapData(0), image->getMipMapDataSize(0), image->getMipMapWidth(0),
                                      image->getMipMapHeight(0), image->getFormat(), unsigned(target))) {
+        } else if (!update && !image->isMutable() &&
+                   medecomp_fix_wire_alpha(image->getMipMapData(0), image->getMipMapDataSize(0),
+                                           image->getMipMapWidth(0), image->getMipMapHeight(0), image->getFormat(),
+                                           unsigned(target))) {
         } else if (!update && !image->isMutable() &&
                    medecomp_enlarge_sign(image->getMipMapData(0), image->getMipMapDataSize(0), image->getMipMapWidth(0),
                                          image->getMipMapHeight(0), image->getFormat(), unsigned(target), min, wrapS,

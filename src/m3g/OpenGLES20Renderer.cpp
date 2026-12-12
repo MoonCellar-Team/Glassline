@@ -15,6 +15,19 @@ namespace m3g { int OpenGLES20Renderer::s_texturesToBeDeleted[96]; }
 
 namespace m3g {
 
+#ifdef MEDECOMP_PORT
+extern "C" float medecomp_shadow_card_strength(void);
+namespace {
+bool isShadowCardDraw(const Appearance* appearance, const IndexBuffer* indices) {
+    if(!appearance || appearance->getLayer()!=1 || !indices || indices->getIndexCount()<=6) return false;
+    CompositingMode* compositing=appearance->getCompositingMode();
+    return compositing && compositing->getBlending()==0x40 && compositing->getAlphaThreshold()<0.003921568859368563f;
+}
+
+float shadowCardStrength() { return medecomp_shadow_card_strength(); }
+}
+#endif
+
 void OpenGLES20Renderer::popModelTransform() { m_stack.pop(); }
 
 void OpenGLES20Renderer::pushModelTransform(const Transform* transform) { m_stack.push(); m_stack.top()->postMultiply(transform); }
@@ -127,6 +140,9 @@ unsigned OpenGLES20Renderer::getShaderType(const VertexBuffer* vertices,const Ap
 
 void OpenGLES20Renderer::processAppearance(const Appearance* appearance) const {
     if(!appearance) return;
+#ifdef MEDECOMP_PORT
+    if(appearance->getLayer()>0) medecomp_ao_depth_snapshot();
+#endif
     CompositingMode* compositing=appearance->getCompositingMode();
     if(compositing && (m_shader->m_flags&0x2000)) { float threshold=compositing->getAlphaThreshold(); if(threshold>=0.003921568859368563f) m_gl->glUniform1f(m_shader->location(3), threshold); }
     if(m_compositing!=compositing) {
@@ -135,7 +151,9 @@ void OpenGLES20Renderer::processAppearance(const Appearance* appearance) const {
             bool alpha=compositing->isAlphaWriteEnabled(),color=compositing->isColorWriteEnabled(); m_gl->glColorMask(static_cast<int>(color), static_cast<int>(color), static_cast<int>(color), static_cast<int>(alpha));
             float factor=compositing->getDepthOffsetFactor(), units=compositing->getDepthOffsetUnits();
             if(factor==0.0f && units==0.0f) m_gl->glDisable(0x8037); else { m_gl->glPolygonOffset(factor, units); m_gl->glEnable(0x8037); }
-            if(compositing->isDepthTestEnabled()) m_gl->glEnable(0xb71); else m_gl->glDisable(0xb71); m_gl->glDepthMask(static_cast<int>(compositing->isDepthWriteEnabled()));
+            if(compositing->isDepthTestEnabled()) m_gl->glEnable(0xb71); else m_gl->glDisable(0xb71);
+            int depthMask=static_cast<int>(compositing->isDepthWriteEnabled());
+            m_gl->glDepthMask(depthMask);
             int source=0,destination=0; bool blend=true;
             switch(compositing->getBlending()) { case 0x40: source=0x302; destination=0x303; break; case 0x41: source=0x302; destination=1; break; case 0x42: source=0x306; destination=0; break; case 0x43: source=0x306; destination=0x300; break; case 0x45: source=destination=1; break; case 0x47: source=1; destination=0x303; break; default: blend=false; }
             if(blend) { m_gl->glBlendFunc(source, destination); m_gl->glEnable(0xbe2); } else m_gl->glDisable(0xbe2);
@@ -154,6 +172,24 @@ void OpenGLES20Renderer::processAppearance(const Appearance* appearance) const {
         else { int location=m_shader->location(5); float density=fog->getDensity(); m_gl->glUniform1f(location, density); }
         unsigned color=fog->getColor(); const float scale=0.003921568859368563f; m_gl->glUniform3f(m_shader->location(4), static_cast<float>((color>>16)&255)*scale, static_cast<float>((color>>8)&255)*scale, static_cast<float>(color&255)*scale);
     }
+#ifdef MEDECOMP_PORT
+    if(getenv("MEDECOMP_LOG_APP")) {
+        static std::vector<unsigned long long> seen;
+        Texture2D* t0=appearance->getTexture(0); Image2D* img=t0 ? t0->getImage() : 0;
+        int tw=img ? img->getMipMapWidth(0) : 0, th=img ? img->getMipMapHeight(0) : 0, tf=img ? img->getFormat() : -1;
+        int layer=appearance->getLayer();
+        int blend=compositing ? compositing->getBlending() : -1;
+        int dw=compositing ? static_cast<int>(compositing->isDepthWriteEnabled()) : -1;
+        int dt=compositing ? static_cast<int>(compositing->isDepthTestEnabled()) : -1;
+        float thr=compositing ? compositing->getAlphaThreshold() : -1.0f;
+        unsigned long long key=static_cast<unsigned long long>(layer&255)|(static_cast<unsigned long long>(blend&255)<<8)|(static_cast<unsigned long long>(dw&3)<<16)|(static_cast<unsigned long long>(dt&3)<<18)|(static_cast<unsigned long long>(tw)<<24)|(static_cast<unsigned long long>(th)<<34)|(static_cast<unsigned long long>(tf&127)<<48);
+        if(std::find(seen.begin(), seen.end(), key)==seen.end()) {
+            seen.push_back(key);
+            fprintf(stderr, "app: layer=%d blend=0x%x depthWrite=%d depthTest=%d thr=%.3f tex=%dx%d fmt=%d\n", layer, blend, dw, dt, thr, tw, th, tf);
+        }
+        if(layer==1) fprintf(stderr, "d1\n");
+    }
+#endif
     for(int unit=m_textureUnits;unit>0;) { --unit; if(unit>=2 || !((static_cast<unsigned>(m_shader->m_flags)>>(4+unit*2))&3)) continue;
         Texture2D* texture=appearance->getTexture(unit); m_gl->glActiveTexture(unit+0x84c0); if(texture && m_textures[unit]!=texture) { processTexture(texture,unit); m_textures[unit]=texture; }
     }
@@ -161,6 +197,22 @@ void OpenGLES20Renderer::processAppearance(const Appearance* appearance) const {
 
 void OpenGLES20Renderer::render(const VertexBuffer* vertices,const IndexBuffer* indices,const AppearanceBase* appearance,float alpha) {
     const VertexBuffer* previous=m_vertices; const AppearanceBase* previousAppearance=m_appearance;
+#ifdef MEDECOMP_PORT
+    if(getenv("MEDECOMP_LOG_APP")) {
+        static std::vector<int> alphas;
+        int a=static_cast<int>(alpha*1000.0f+0.5f);
+        const Appearance* ap=static_cast<const Appearance*>(appearance);
+        if(ap && ap->getLayer()==1 && std::find(alphas.begin(), alphas.end(), a)==alphas.end()) {
+            alphas.push_back(a);
+            fprintf(stderr, "alpha1: %d/1000\n", a);
+        }
+    }
+    if(isShadowCardDraw(static_cast<const Appearance*>(appearance), indices)) {
+        float strength=shadowCardStrength();
+        if(strength<=0.0f) return;
+        alpha*=strength;
+    }
+#endif
     CustomShader* custom=const_cast<Appearance*>(static_cast<const Appearance*>(appearance))->getCustomShader();
 #ifdef MEDECOMP_PORT
     if(!custom) m_shader=static_cast<ShaderBinding*>(m_shaderSupport->bindProgram(getShaderType(vertices,static_cast<const Appearance*>(appearance))|(medecomp_shadows_active() ? MEDECOMP_SHADOW_FLAG : 0u)));

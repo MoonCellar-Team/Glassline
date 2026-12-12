@@ -5,6 +5,12 @@
 namespace port {
 namespace platform {
 bool slowMotionSetting();
+bool balanceMeterSetting();
+void setBalanceMeterSetting(bool on);
+bool platformerModeSetting();
+void setPlatformerModeSetting(bool on);
+bool skipSplashSetting();
+void setSkipSplashSetting(bool on);
 
 namespace settings {
 

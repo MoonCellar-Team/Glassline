@@ -48,6 +48,7 @@
 #ifdef MEDECOMP_PORT
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "port/net.h"
 #endif
@@ -884,6 +885,15 @@ void MEdgeMap::loadMap(int resId, m3g::World* world) {
         float y = readFixed(in);
         float z = readFixed(in);
         GameObjectRunner::FacingDir facing = (GameObjectRunner::FacingDir)in.readByte();
+#ifdef MEDECOMP_PORT
+        if (i == myStart) {
+            float sx, sy, sz; int sf = facing;
+            const char* start = getenv("MEDECOMP_START");
+            if (start && sscanf(start, "%f,%f,%f,%d", &sx, &sy, &sz, &sf) >= 3) {
+                x = sx; y = sy; z = sz; facing = (GameObjectRunner::FacingDir)sf;
+            }
+        }
+#endif
         if (i == myStart) {
             addObject(new GameObjectPlayer(this, 0, 0, x, y, z, facing));
         }

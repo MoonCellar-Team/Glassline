@@ -141,6 +141,14 @@ void load() {
 namespace port {
 namespace platform {
 bool slowMotionSetting() { return settings::get("slow_motion", "on") != "off"; }
+bool balanceMeterSetting() { return settings::get("balance_meter", "off") == "on"; }
+void setBalanceMeterSetting(bool on) { settings::set("balance_meter", on ? "on" : "off"); }
+bool balanceDriftSetting() { return settings::get("balance_drift", "off") == "on"; }
+void setBalanceDriftSetting(bool on) { settings::set("balance_drift", on ? "on" : "off"); }
+bool platformerModeSetting() { return settings::get("platformer_mode", "off") == "on"; }
+void setPlatformerModeSetting(bool on) { settings::set("platformer_mode", on ? "on" : "off"); }
+bool skipSplashSetting() { return settings::get("skip_splash", "on") != "off"; }
+void setSkipSplashSetting(bool on) { settings::set("skip_splash", on ? "on" : "off"); }
 
 namespace settings {
 

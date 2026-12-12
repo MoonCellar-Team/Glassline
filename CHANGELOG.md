@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5 — 2026-12-12
+
+- **Controls:** a new optional platformer mode in the launcher — hold left/right to run, Space to jump; off by default.
+- **Balance:** beam and wire balance can now drift — tilt builds up while you hold it and stays where you leave it, the beam tips further the longer you go without correcting, and holding to the edge makes Faith fall. The balance meter now also appears on downhill ramps. Both the meter and drift are launcher settings, off by default as on the iPad.
+- **Graphics:** added a temporal upscaler (FSR 2-like), stronger TAA with adjustable strength and an SMAA alternative.
+- **Display:** custom internal render resolution with more presets and a width × height field.
+- **Remastered visuals:** baked shadows are cooler, darker and softer and no longer frame props and container edges with light cards; the RAPOSA sign and barbed wire no longer show through.
+- **Launcher:** new "Skip splash" setting — the EA splash now skips on the first input; the launcher also opens again in Wayland sessions that do not set WAYLAND_DISPLAY.
+- **Android:** the launcher respects system insets and gesture areas with touch-sized controls, its scrollbar can be dragged and scrolls the right way, "Folder" and "Stop" are regular buttons, and "Folder" opens the system folder picker so custom textures work.
+
 ## 1.4.2 — 2026-10-30
 
 - **Fixed:** wall climbing no longer stops immediately after jumping onto a wall, making the final vertical section of 2-2 reliable with touch controls.

@@ -2860,6 +2860,29 @@ void GameObjectPlayer::applyGestures() {
     if (m_crashed) {
         m_gestures = 0;
     }
+#ifdef MEDECOMP_PORT
+    if (!m_crashed && port::platform::platformerModeSetting()) {
+        int dir = port::platform::platformerMoveDir(getPlayerIndex());
+        if (dir != 0) {
+            FacingDir want = dir < 0 ? FACING_LEFT : FACING_RIGHT;
+            if (m_state == STATE_IDLE) {
+                setFacingDir(want);
+                if (!checkWallAction(want, false, 1)) {
+                    stateTransition(STATE_RUNNING);
+                }
+            } else if (m_state == STATE_RUNNING && getFacingDir() != want) {
+                if (getForwardSpeed() < 7.0f) {
+                    stateTransition(STATE_RUNNING_TURNING);
+                    reverseFacingDir();
+                } else {
+                    setForwardVelocity(want * 5.0f);
+                }
+            }
+        } else if (m_state == STATE_RUNNING) {
+            stateTransition(getForwardSpeed() < 7.0f ? STATE_IDLE : STATE_STOPPING);
+        }
+    }
+#endif
     if (isAnyGestureSet(GESTURE_ANY_LEFT) != isAnyGestureSet(GESTURE_ANY_RIGHT)) {
         applyGestureSide();
     }

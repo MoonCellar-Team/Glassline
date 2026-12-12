@@ -449,7 +449,7 @@ void GraphicsIPhoneGLES20::enableTexture(ImageIPhone* image) const {
         m_texture = image;
         image->bindTexture();
 #ifdef MEDECOMP_PORT
-        const int filter = medecomp_render_scale() > 1.0f ? 0x2601 : 0x2600;
+        const int filter = medecomp_render_scale() != 1.0f ? 0x2601 : 0x2600;
         glTexParameteri(kTexture2D, 0x2800, filter);
         glTexParameteri(kTexture2D, 0x2801, filter);
 #else

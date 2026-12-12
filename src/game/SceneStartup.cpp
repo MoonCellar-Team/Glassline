@@ -24,7 +24,15 @@
 #include "runtime/midp/String.h"
 #include "runtime/midp/Thread.h"
 
+#ifdef MEDECOMP_PORT
+#include "port/platform.h"
+#endif
+
 static const int SPLASH_TIME = 3000;
+
+#ifdef MEDECOMP_PORT
+static int splashTime();
+#endif
 
 static const int SCENE_MENU = 2;
 static const int SCENE_GAME = 3;
@@ -69,7 +77,14 @@ void SceneStartup::resume() {
     }
 }
 
-void SceneStartup::pointerPressed(int, int, int, int) {}
+void SceneStartup::pointerPressed(int, int, int, int) {
+#ifdef MEDECOMP_PORT
+    if (port::platform::skipSplashSetting() && m_splashTime < SPLASH_TIME) {
+        m_splashTime = SPLASH_TIME;
+        m_time = splashTime();
+    }
+#endif
+}
 
 void SceneStartup::pointerDragged(int, int, int) {}
 

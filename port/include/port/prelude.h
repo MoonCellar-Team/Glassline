@@ -68,6 +68,7 @@ bool medecomp_shadows_active(void);
 bool medecomp_shadows_enabled(void);
 void medecomp_shadow_receive(midp::GLES20* gl, int program, const m3g::Transform* model);
 bool medecomp_taa_jitter(float out[2]);
+extern "C" void medecomp_ao_depth_snapshot(void);
 extern const char* const medecomp_shadow_vertex_header;
 extern const char* const medecomp_shadow_vertex_footer;
 extern const char* const medecomp_shadow_pixel_header;

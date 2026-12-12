@@ -89,6 +89,10 @@ float s_sharp = 1.0f;
 GLuint s_easu, s_rcas, s_upTex, s_upFbo;
 GLint s_easuCon0 = -1, s_easuTexel = -1, s_easuTex = -1, s_rcasTex = -1, s_rcasTexel = -1, s_rcasSharp = -1;
 int s_upW, s_upH, s_colorFilter = GL_LINEAR;
+GLuint s_temporalProg, s_temporalTex[2], s_temporalFbo[2];
+GLint s_temporalTexU = -1, s_temporalDepthU = -1, s_temporalHistU = -1, s_temporalProjU = -1, s_temporalR0U = -1,
+      s_temporalR1U = -1, s_temporalR2U = -1, s_temporalTexelU = -1, s_temporalHistTexelU = -1, s_temporalResetU = -1;
+int s_temporalW, s_temporalH, s_temporalCur;
 int s_wideExtra;
 float s_renderScale = 1.0f;
 int frameWidth() { return kScreenWidth + 2 * s_wideExtra; }
@@ -146,17 +150,31 @@ void createFsr() {
         "void main() { gl_Position = vec4(a_pos, 0.0, 1.0); v_uv = a_uv; }\n";
     s_easu = link(vs, kFsrEasuFragment);
     s_rcas = link(vs, kFsrRcasFragment);
+    s_temporalProg = link(vs, kFsrTemporalFragment);
     if (!s_easu || !s_rcas) {
         fprintf(stderr, "medecomp: FSR не собран — кадр увеличивается билинейно\n");
         s_easu = s_rcas = 0;
-        return;
     }
+    if (!s_temporalProg) fprintf(stderr, "medecomp: временное увеличение не собрано — останется FSR 1\n");
+    if (!s_easu) return;
     s_easuTex = gl.GetUniformLocation(s_easu, "u_tex");
     s_easuCon0 = gl.GetUniformLocation(s_easu, "u_con0");
     s_easuTexel = gl.GetUniformLocation(s_easu, "u_texel");
     s_rcasTex = gl.GetUniformLocation(s_rcas, "u_tex");
     s_rcasTexel = gl.GetUniformLocation(s_rcas, "u_texel");
     s_rcasSharp = gl.GetUniformLocation(s_rcas, "u_sharp");
+    if (s_temporalProg) {
+        s_temporalTexU = gl.GetUniformLocation(s_temporalProg, "u_tex");
+        s_temporalDepthU = gl.GetUniformLocation(s_temporalProg, "u_depth");
+        s_temporalHistU = gl.GetUniformLocation(s_temporalProg, "u_history");
+        s_temporalProjU = gl.GetUniformLocation(s_temporalProg, "u_proj");
+        s_temporalR0U = gl.GetUniformLocation(s_temporalProg, "u_r0");
+        s_temporalR1U = gl.GetUniformLocation(s_temporalProg, "u_r1");
+        s_temporalR2U = gl.GetUniformLocation(s_temporalProg, "u_r2");
+        s_temporalTexelU = gl.GetUniformLocation(s_temporalProg, "u_texel");
+        s_temporalHistTexelU = gl.GetUniformLocation(s_temporalProg, "u_histTexel");
+        s_temporalResetU = gl.GetUniformLocation(s_temporalProg, "u_reset");
+    }
 }
 
 bool upscaleTarget(int w, int h) {
@@ -178,6 +196,32 @@ bool upscaleTarget(int w, int h) {
     s_upH = h;
     if (!ok) fprintf(stderr, "medecomp: буфер FSR %dx%d не собран — кадр увеличивается билинейно\n", w, h);
     return ok;
+}
+
+bool temporalTarget(int w, int h) {
+    if (s_temporalTex[0] && s_temporalW == w && s_temporalH == h) return true;
+    if (!s_temporalTex[0]) {
+        gl.GenTextures(2, s_temporalTex);
+        gl.GenFramebuffers(2, s_temporalFbo);
+    }
+    for (int i = 0; i < 2; i++) {
+        gl.BindTexture(GL_TEXTURE_2D, s_temporalTex[i]);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s_temporalFbo[i]);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_temporalTex[i], 0);
+        if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            fprintf(stderr, "medecomp: буфер временного увеличения %dx%d не собран — останется FSR 1\n", w, h);
+            return false;
+        }
+    }
+    s_temporalW = w;
+    s_temporalH = h;
+    s_temporalCur = 0;
+    return true;
 }
 
 bool createProgram() {
@@ -572,7 +616,10 @@ int frameTimerRate() { return s_timerRate.load(); }
 
 Upscale upscaleSetting() {
     std::string v = settings::get("upscale", "fsr");
-    return v == "linear" ? Upscale::Linear : v == "nearest" ? Upscale::Nearest : Upscale::Fsr;
+    return v == "linear" ? Upscale::Linear
+         : v == "nearest" ? Upscale::Nearest
+         : v == "temporal" ? Upscale::Temporal
+                           : Upscale::Fsr;
 }
 
 float sharpnessSetting() {
@@ -581,7 +628,10 @@ float sharpnessSetting() {
 }
 
 void setUpscaleSetting(Upscale mode, float sharpness) {
-    settings::set("upscale", mode == Upscale::Linear ? "linear" : mode == Upscale::Nearest ? "nearest" : "fsr");
+    settings::set("upscale", mode == Upscale::Linear  ? "linear"
+                           : mode == Upscale::Nearest ? "nearest"
+                           : mode == Upscale::Temporal ? "temporal"
+                                                       : "fsr");
     char buf[16];
     snprintf(buf, sizeof buf, "%.2f", sharpness);
     settings::set("sharpness", buf);
@@ -601,12 +651,30 @@ int framebufferPixelWidth() { return int(lroundf(kViewWidth * s_renderScale)); }
 
 int framebufferPixelHeight() { return int(lroundf(framebufferHeight() * s_renderScale)); }
 
-int renderSetting() {
-    int v = atoi(settings::get("render", "100").c_str());
-    return v == 0 || v == 50 || v == 75 ? v : 100;
+RenderResolution renderResolution() {
+    RenderResolution r;
+    const std::string v = settings::get("render", "100");
+    int w = 0, h = 0;
+    if (sscanf(v.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+        r.percent = 0;
+        r.width = w;
+        r.height = h;
+        return r;
+    }
+    const int p = atoi(v.c_str());
+    r.percent = p == 0 || (p >= 25 && p <= 100) ? p : 100;
+    return r;
 }
 
-void setRenderSetting(int percent) { settings::set("render", std::to_string(percent)); }
+void setRenderResolution(const RenderResolution& resolution) {
+    if (resolution.width > 0 && resolution.height > 0) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "%dx%d", resolution.width, resolution.height);
+        settings::set("render", buf);
+    } else {
+        settings::set("render", std::to_string(resolution.percent));
+    }
+}
 
 int textureFilterSetting() {
     int v = atoi(settings::get("texture_filter", "16").c_str());
@@ -839,10 +907,17 @@ bool createWindow(const char* title) {
         int width = std::min(kScreenHeight * aw / ah, kScreenHeight * 21 / 9) & ~1;
         s_wideExtra = std::max(0, (width - kScreenWidth) / 2);
     }
-    if (aw > 0 && ah > 0 && renderSetting() != 0 && upscale != Upscale::Nearest) {
-        float out = std::min(float(aw) / frameWidth(), float(ah) / kScreenHeight) * renderSetting() / 100.0f;
-        float limit = std::min(4.0f, 8192.0f / framebufferHeight());
-        s_renderScale = std::max(1.0f, std::min(out, limit));
+    if (aw > 0 && ah > 0 && upscale != Upscale::Nearest) {
+        const RenderResolution res = renderResolution();
+        const float fit = std::min(float(aw) / frameWidth(), float(ah) / kScreenHeight);
+        float out = 1.0f;
+        if (res.width > 0 && res.height > 0)
+            out = std::min(std::min(res.width / float(framebufferHeight()), res.height / float(kViewWidth)), fit);
+        else if (res.percent != 0)
+            out = fit * res.percent / 100.0f;
+        const float least = std::max(320.0f / frameWidth(), 240.0f / kViewWidth);
+        const float limit = std::min(4.0f, 8192.0f / framebufferHeight());
+        s_renderScale = std::max(least, std::min(out, limit));
     }
     fprintf(stderr, "medecomp: кадр %dx%d (холст 1024×768 по центру, +%d с каждой стороны), буфер %dx%d пикселей\n",
             frameWidth(), kScreenHeight, s_wideExtra, framebufferPixelHeight(), framebufferPixelWidth());
@@ -986,7 +1061,7 @@ void present() {
     }
     acquireContext();
     port::gfx::releaseGameArrays();
-    GLint fbo, program, active, tex, array, viewport[4];
+    GLint fbo, program, active, tex, tex1, tex2, array, viewport[4];
     GLfloat clear[4];
     GLboolean mask[4];
     gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
@@ -994,6 +1069,11 @@ void present() {
     gl.GetIntegerv(GL_ACTIVE_TEXTURE, &active);
     gl.ActiveTexture(GL_TEXTURE0);
     gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+    gl.ActiveTexture(GL_TEXTURE1);
+    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &tex1);
+    gl.ActiveTexture(GL_TEXTURE2);
+    gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &tex2);
+    gl.ActiveTexture(GL_TEXTURE0);
     gl.GetIntegerv(GL_ARRAY_BUFFER_BINDING, &array);
     gl.GetIntegerv(GL_VIEWPORT, viewport);
     gl.GetFloatv(GL_COLOR_CLEAR_VALUE, clear);
@@ -1025,14 +1105,69 @@ void present() {
     int vw = int(frameWidth() * scale + 0.5f), vh = int(kScreenHeight * scale + 0.5f);
     int vx = (w - vw) / 2, vy = (h - vh) / 2;
     Upscale mode = Upscale(s_upscale.load());
-    bool fsr = mode == Upscale::Fsr && scale / s_renderScale > 1.01f && s_easu && upscaleTarget(vh, vw);
+    const bool canScale = scale / s_renderScale > 1.01f;
+    bool temporal = false;
+    float tproj[4], trows[12];
+    unsigned depthTex = 0;
+    bool treset = false;
+    const int tfw = framebufferPixelWidth(), tfh = framebufferPixelHeight();
+    if (mode == Upscale::Temporal && canScale && s_temporalProg && s_easu && temporalTarget(tfw, tfh) &&
+        upscaleTarget(vh, vw)) {
+        int dw = 0, dh = 0;
+        temporal = medecomp_temporal_source(&depthTex, &dw, &dh, tproj, trows, &treset);
+    }
+    bool fsr = (mode == Upscale::Fsr || (mode == Upscale::Temporal && !temporal)) && canScale && s_easu &&
+               upscaleTarget(vh, vw);
     const GLfloat pos[] = {-1, 1, 1, 1, -1, -1, 1, -1};
     const GLfloat uv[] = {1, 1, 1, 0, 0, 1, 0, 0};
     gl.BindBuffer(GL_ARRAY_BUFFER, 0);
     gl.EnableVertexAttribArray(s_attrPos);
     gl.EnableVertexAttribArray(s_attrUV);
     gl.VertexAttribPointer(s_attrUV, 2, GL_FLOAT, GL_FALSE, 0, uv);
-    if (fsr) {
+    if (temporal) {
+        static const GLfloat full[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        static const GLfloat straightUv[] = {0, 0, 1, 0, 0, 1, 1, 1};
+        gl.VertexAttribPointer(s_attrUV, 2, GL_FLOAT, GL_FALSE, 0, straightUv);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s_temporalFbo[s_temporalCur]);
+        gl.Viewport(0, 0, tfw, tfh);
+        gl.UseProgram(s_temporalProg);
+        gl.BindTexture(GL_TEXTURE_2D, s_color);
+        gl.Uniform1i(s_temporalTexU, 0);
+        gl.ActiveTexture(GL_TEXTURE1);
+        gl.BindTexture(GL_TEXTURE_2D, depthTex);
+        gl.Uniform1i(s_temporalDepthU, 1);
+        gl.ActiveTexture(GL_TEXTURE2);
+        gl.BindTexture(GL_TEXTURE_2D, s_temporalTex[s_temporalCur ^ 1]);
+        gl.Uniform1i(s_temporalHistU, 2);
+        gl.ActiveTexture(GL_TEXTURE0);
+        gl.Uniform4f(s_temporalProjU, tproj[0], tproj[1], tproj[2], tproj[3]);
+        gl.Uniform4f(s_temporalR0U, trows[0], trows[1], trows[2], trows[3]);
+        gl.Uniform4f(s_temporalR1U, trows[4], trows[5], trows[6], trows[7]);
+        gl.Uniform4f(s_temporalR2U, trows[8], trows[9], trows[10], trows[11]);
+        gl.Uniform2f(s_temporalTexelU, 1.0f / tfw, 1.0f / tfh);
+        gl.Uniform2f(s_temporalHistTexelU, 1.0f / tfw, 1.0f / tfh);
+        gl.Uniform1f(s_temporalResetU, treset ? 1.0f : 0.0f);
+        gl.VertexAttribPointer(s_attrPos, 2, GL_FLOAT, GL_FALSE, 0, full);
+        gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, s_upFbo);
+        gl.Viewport(0, 0, vh, vw);
+        gl.UseProgram(s_easu);
+        gl.BindTexture(GL_TEXTURE_2D, s_temporalTex[s_temporalCur]);
+        gl.Uniform1i(s_easuTex, 0);
+        float tkx = float(tfw) / vh, tky = float(tfh) / vw;
+        gl.Uniform4f(s_easuCon0, tkx, tky, 0.5f * tkx - 0.5f, 0.5f * tky - 0.5f);
+        gl.Uniform2f(s_easuTexel, 1.0f / tfw, 1.0f / tfh);
+        gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        gl.BindFramebuffer(GL_FRAMEBUFFER, out);
+        gl.Viewport(vx, vy, vw, vh);
+        gl.UseProgram(s_rcas);
+        gl.VertexAttribPointer(s_attrUV, 2, GL_FLOAT, GL_FALSE, 0, uv);
+        gl.BindTexture(GL_TEXTURE_2D, s_upTex);
+        gl.Uniform1i(s_rcasTex, 0);
+        gl.Uniform2f(s_rcasTexel, 1.0f / vh, 1.0f / vw);
+        gl.Uniform1f(s_rcasSharp, s_sharp + 0.2f < 1.0f ? s_sharp + 0.2f : 1.0f);
+        s_temporalCur ^= 1;
+    } else if (fsr) {
         static const GLfloat full[] = {-1, -1, 1, -1, -1, 1, 1, 1};
         gl.BindFramebuffer(GL_FRAMEBUFFER, s_upFbo);
         gl.Viewport(0, 0, vh, vw);
@@ -1091,6 +1226,10 @@ void present() {
     gl.ColorMask(mask[0], mask[1], mask[2], mask[3]);
     gl.UseProgram(program);
     gl.BindTexture(GL_TEXTURE_2D, tex);
+    gl.ActiveTexture(GL_TEXTURE1);
+    gl.BindTexture(GL_TEXTURE_2D, tex1);
+    gl.ActiveTexture(GL_TEXTURE2);
+    gl.BindTexture(GL_TEXTURE_2D, tex2);
     gl.ActiveTexture(active);
     gl.BindBuffer(GL_ARRAY_BUFFER, array);
     for (int i = 0; i < 6; i++)

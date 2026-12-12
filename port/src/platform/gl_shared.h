@@ -44,6 +44,8 @@ const GLenum kReadFramebuffer = 0x8ca8, kDrawFramebuffer = 0x8ca9, kMaxSamples =
 const GLenum kDepth24 = 0x81a6;
 bool postNeedsDepth();
 
+bool medecomp_temporal_source(unsigned* depthTex, int* w, int* h, float proj[4], float rows[12], bool* reset);
+
 extern GLint s_attrPos, s_attrUV;
 GLuint link(const char* vs, const char* fs);
 

@@ -32,6 +32,18 @@ const Class kAccelerometer = {
 AccelerometerObject* s_delegate;
 std::atomic<float> s_tilt{0.0f};
 
+const float kDriftMax = 0.55f;
+const float kDriftRate = 0.30f;
+const float kDriftCenter = 0.9f;
+float s_drift;
+bool s_deviceTilt;
+
+const float kBeamSeed = 0.04f;
+const float kBeamTip = 0.9f;
+float s_beam;
+bool s_beamOn;
+unsigned s_beamCount;
+
 AccelerometerObject::AccelerometerObject() : Object(&kAccelerometer) {}
 AccelerometerObject::~AccelerometerObject() {
     if (s_delegate == this) s_delegate = nullptr;
@@ -97,7 +109,57 @@ namespace platform {
 
 void setTilt(float tilt) { s_tilt = tilt < -1 ? -1 : tilt > 1 ? 1 : tilt; }
 
-float tilt() { return s_tilt; }
+void tiltFromDevice(float tilt) {
+    s_deviceTilt = true;
+    setTilt(tilt);
+}
+
+void tiltDrift(float dir, bool hold, float seconds) {
+    if (dir > 1) dir = 1;
+    if (dir < -1) dir = -1;
+    if (dir != 0) {
+        s_drift += dir * kDriftRate * seconds;
+        if (s_drift > kDriftMax) s_drift = kDriftMax;
+        if (s_drift < -kDriftMax) s_drift = -kDriftMax;
+    } else if (!hold) {
+        float back = kDriftCenter * seconds;
+        if (s_drift > 0) {
+            s_drift = s_drift > back ? s_drift - back : 0.0f;
+        } else if (s_drift < 0) {
+            s_drift = s_drift < -back ? s_drift + back : 0.0f;
+        }
+    }
+    if (s_deviceTilt && dir == 0 && s_drift == 0) return;
+    setTilt(s_drift);
+}
+
+void tiltBeam(bool onBeam, float seconds) {
+    if (!onBeam) {
+        s_beam = 0.0f;
+        s_beamOn = false;
+        return;
+    }
+    if (!s_beamOn) {
+        s_beamOn = true;
+        unsigned h = ++s_beamCount * 2654435761u;
+        s_beam = (h >> 16 & 1) ? kBeamSeed : -kBeamSeed;
+    }
+    s_beam += (s_tilt + s_beam) * kBeamTip * seconds;
+    if (s_beam > 1.0f) s_beam = 1.0f;
+    if (s_beam < -1.0f) s_beam = -1.0f;
+}
+
+void tiltBalanceReset() {
+    s_drift = 0.0f;
+    s_beam = 0.0f;
+    s_beamOn = false;
+    if (!s_deviceTilt) setTilt(0.0f);
+}
+
+float tilt() {
+    float t = s_tilt + s_beam;
+    return t < -1 ? -1 : t > 1 ? 1 : t;
+}
 
 void accelerate(float tilt) {
     if (!s_delegate || !s_delegate->owner) return;
@@ -112,10 +174,10 @@ void runAccelerometer() {
         static bool told;
         if (!told) fprintf(stderr, "medecomp: наклон — от устройства (deviceorientation), сейчас %.2f\n", t);
         told = true;
-        setTilt(float(t));
+        tiltFromDevice(float(t));
     }
 #endif
-    accelerate(s_tilt);
+    accelerate(tilt());
 }
 
 }

@@ -132,5 +132,85 @@ void main() {
 }
 )";
 
+const char* const kFsrTemporalFragment = R"(
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_uv;
+uniform sampler2D u_tex;
+uniform highp sampler2D u_depth;
+uniform sampler2D u_history;
+uniform vec4 u_proj;
+uniform vec4 u_r0;
+uniform vec4 u_r1;
+uniform vec4 u_r2;
+uniform vec2 u_texel;
+uniform vec2 u_histTexel;
+uniform float u_reset;
+
+vec3 toYCoCg(vec3 c) {
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b,
+                -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+vec3 toRGB(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+// Catmull-Rom по истории (пять билинейных выборок): при перепроецировании «в пиксель» билинейная
+// выборка чуть мылит каждый кадр и мягкость копится — TAA в post.cpp берёт историю так же
+vec3 histCatmull(vec2 uv) {
+    vec2 p1 = floor(uv / u_histTexel - 0.5) + 0.5;
+    vec2 f = uv / u_histTexel - p1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (p1 - 1.0) * u_histTexel;
+    vec2 t3 = (p1 + 2.0) * u_histTexel;
+    vec2 t12 = (p1 + w2 / w12) * u_histTexel;
+    float wa = w12.x * w0.y, wb = w0.x * w12.y, wc = w12.x * w12.y;
+    float wd = w3.x * w12.y, we = w12.x * w3.y;
+    vec3 sum = texture2D(u_history, vec2(t12.x, t0.y)).rgb * wa;
+    sum += texture2D(u_history, vec2(t0.x, t12.y)).rgb * wb;
+    sum += texture2D(u_history, t12).rgb * wc;
+    sum += texture2D(u_history, vec2(t3.x, t12.y)).rgb * wd;
+    sum += texture2D(u_history, vec2(t12.x, t3.y)).rgb * we;
+    return sum / (wa + wb + wc + wd + we);
+}
+
+// Зажим истории — как у TAA в post.cpp: соседи 3×3 нынешнего кадра в YCoCg, среднее ± 1.25 разброса.
+// В RGB тёмная линия на светлой крыше проходит зажим и оставляет двойную кромку на повороте камеры
+void main() {
+    vec3 c = texture2D(u_tex, v_uv).rgb;
+    vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            vec3 n = toYCoCg(texture2D(u_tex, v_uv + vec2(float(x), float(y)) * u_texel).rgb);
+            m1 += n;
+            m2 += n * n;
+        }
+    vec3 mean = m1 / 9.0;
+    vec3 sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+
+    float d = texture2D(u_depth, v_uv).r * 2.0 - 1.0;
+    float z = 2.0 * u_proj.z * u_proj.w / ((u_proj.w - u_proj.z) * d - (u_proj.w + u_proj.z));
+    vec4 p = vec4((v_uv * 2.0 - 1.0) * u_proj.xy * -z, z, 1.0);
+    vec3 q = vec3(dot(u_r0, p), dot(u_r1, p), dot(u_r2, p));
+    vec2 prev = q.z < -1e-3 ? q.xy / (-q.z * u_proj.xy) * 0.5 + 0.5 : vec2(-1.0);
+    float expected = -z / u_proj.w;
+    if (u_reset > 0.5 || prev.x < 0.0 || prev.x > 1.0 || prev.y < 0.0 || prev.y > 1.0) {
+        gl_FragColor = vec4(c, expected);
+        return;
+    }
+    vec3 h = toRGB(clamp(toYCoCg(histCatmull(prev)), mean - 1.25 * sigma, mean + 1.25 * sigma));
+    // В покое история держится ~6 кадров (джиттер набирает выборку), на ходу — треть: перепроецирование
+    // не идеально, и шлейф был бы заметнее выигрыша в детали
+    float fresh = mix(0.18, 0.6, clamp(length((v_uv - prev) / u_histTexel) / 6.0, 0.0, 1.0));
+    if (abs(texture2D(u_history, prev).a - expected) > 0.1 * expected + 0.01) fresh = 1.0;
+    gl_FragColor = vec4(mix(h, c, fresh), expected);
+}
+)";
+
 }
 }
