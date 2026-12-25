@@ -186,6 +186,16 @@ if(IOS)
              $<TARGET_BUNDLE_DIR:medecomp>/Frameworks/${_file})
     endforeach()
     add_custom_command(TARGET medecomp POST_BUILD ${_ios_embed} VERBATIM)
+    # Home-screen icons, scaled from the port's own with sips (always there on the Mac that builds for iOS).
+    set(_ios_icons)
+    foreach(_icon 120:AppIcon60x60@2x.png 180:AppIcon60x60@3x.png 152:AppIcon76x76@2x~ipad.png
+                  167:AppIcon83.5x83.5@2x~ipad.png)
+        string(REGEX REPLACE ":.*" "" _size ${_icon})
+        string(REGEX REPLACE ".*:" "" _file ${_icon})
+        list(APPEND _ios_icons COMMAND sips -z ${_size} ${_size} ${CMAKE_CURRENT_SOURCE_DIR}/branding/app-icon-512.png
+             --out $<TARGET_BUNDLE_DIR:medecomp>/${_file})
+    endforeach()
+    add_custom_command(TARGET medecomp POST_BUILD ${_ios_icons} VERBATIM)
 endif()
 if(WIN32)
     enable_language(RC)
