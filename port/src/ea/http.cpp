@@ -104,7 +104,8 @@ bool load() {
     std::lock_guard<std::mutex> lock(s_mu);
     if (s_tried) return s_ok;
     s_tried = true;
-    const char* names[] = {getenv("MEDECOMP_CURL"), "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so", "libcurl.4.dylib", "/usr/lib/libcurl.4.dylib"};
+    const char* names[] = {getenv("MEDECOMP_CURL"), "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so", "libcurl.4.dylib", "/usr/lib/libcurl.4.dylib",
+                           "@rpath/libcurl.4.dylib"};
     void* lib = nullptr;
     for (const char* name : names)
         if (name && *name && (lib = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
@@ -434,7 +435,7 @@ Response request(const std::string& method, const std::string& url, const std::s
     s_curl.setopt(h, kOptAcceptEncoding, "");
     s_curl.setopt(h, kOptFollowLocation, 1L);
     s_curl.setopt(h, kOptNoSignal, 1L);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MEDECOMP_IOS)
     s_curl.setopt(h, kOptSslOptions, kSslNativeCa);
 #else
     if (const char* ca = caBundle()) s_curl.setopt(h, kOptCaInfo, ca);
@@ -496,7 +497,7 @@ bool download(const std::string& url, const std::string& path,
     s_curl.setopt(h, kOptFailOnError, 1L);
     s_curl.setopt(h, kOptNoSignal, 1L);
     s_curl.setopt(h, kOptUserAgent, "medecomp-port");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MEDECOMP_IOS)
     s_curl.setopt(h, kOptSslOptions, kSslNativeCa);
 #else
     if (const char* ca = caBundle()) s_curl.setopt(h, kOptCaInfo, ca);
@@ -545,7 +546,7 @@ bool WebSocket::open(const std::string& url, const std::vector<std::string>& hea
     s_curl.setopt(h, kOptUserAgent, "medecomp-port");
     s_curl.setopt(h, kOptConnectOnly, 2L);
     s_curl.setopt(h, kOptNoSignal, 1L);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(MEDECOMP_IOS)
     s_curl.setopt(h, kOptSslOptions, kSslNativeCa);
 #else
     if (const char* ca = caBundle()) s_curl.setopt(h, kOptCaInfo, ca);

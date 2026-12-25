@@ -215,7 +215,7 @@ bool qrCode(const std::string& text, int* width, std::vector<bool>* modules) {
         std::lock_guard<std::mutex> lock(mu);
         if (!tried) {
             tried = true;
-            static const char* const names[] = {"libqrencode.so.4", "libqrencode.so", nullptr};
+            static const char* const names[] = {"libqrencode.so.4", "libqrencode.so", "@rpath/libqrencode.4.dylib", nullptr};
             void* lib = nullptr;
             if (openLib(names, &lib)) {
                 encode = (QRcode * (*)(const char*, int, int, int, int)) dlsym(lib, "QRcode_encodeString");

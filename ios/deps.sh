@@ -203,6 +203,42 @@ lib_ffmpeg() {
 	licenses "$SRC/ffmpeg-9.0.3" ffmpeg
 }
 
+# OpenSSL goes into libcurl statically; the certificates are the system's (Apple SecTrust), no bundle is shipped.
+lib_curl() {
+	fetch https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+	local ssl=$A/deps-build/$TARGET/ssl target
+	case $TARGET in
+	device-arm64) target=ios64-xcrun ;;
+	simulator-arm64) target=iossimulator-arm64-xcrun ;;
+	*) target=iossimulator-x86_64-xcrun ;;
+	esac
+	rm -rf "$A/deps-build/$TARGET/openssl" && cp -a "$SRC/openssl-3.5.9" "$A/deps-build/$TARGET/openssl"
+	(cd "$A/deps-build/$TARGET/openssl" && env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+		./Configure $target $MINFLAG no-shared no-tests no-apps no-docs no-module no-legacy -fPIC \
+		--prefix="$ssl" --libdir=lib --openssldir=/nonexistent/medecomp-openssl \
+		&& env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS make -j"$JOBS" build_libs \
+		&& env -u CC -u CXX -u AR -u RANLIB -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS make install_dev)
+	fetch https://curl.se/download/curl-8.23.0.tar.xz 8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
+	cmake_lib curl "$SRC/curl-8.23.0" -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_CURL_EXE=OFF \
+		-DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF \
+		-DCURL_USE_OPENSSL=ON -DOPENSSL_ROOT_DIR="$ssl" -DOPENSSL_USE_STATIC_LIBS=ON "-DCMAKE_FIND_ROOT_PATH=$ssl;$P" \
+		-DUSE_APPLE_SECTRUST=ON -DCURL_CA_BUNDLE=none -DCURL_CA_PATH=none -DCURL_USE_LIBPSL=OFF -DCURL_BROTLI=OFF \
+		-DCURL_ZSTD=OFF -DUSE_NGHTTP2=OFF -DUSE_LIBIDN2=OFF -DUSE_APPLE_IDN=OFF -DCURL_USE_LIBSSH2=OFF \
+		-DCURL_DISABLE_LDAP=ON -DCURL_DISABLE_LDAPS=ON -DCMAKE_INSTALL_NAME_DIR=@rpath \
+		-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
+	# OpenSSL is inside the library and has no .pc in the sysroot: pkg-config must not ask for it.
+	sed -i '' '/^Requires.private:/d' "$P/lib/pkgconfig/libcurl.pc"
+	licenses "$SRC/curl-8.23.0" curl
+	licenses "$SRC/openssl-3.5.9" openssl
+}
+
+lib_qrencode() {
+	fetch https://github.com/fukuchi/libqrencode/archive/refs/tags/v4.1.1.tar.gz 5385bc1b8c2f20f3b91d258bf8ccc8cf62023935df2d2676b5b67049f31a049c libqrencode-4.1.1.tar.gz
+	cmake_lib qrencode "$SRC/libqrencode-4.1.1" -DWITH_TOOLS=NO -DBUILD_SHARED_LIBS=YES -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+		-DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
+	licenses "$SRC/libqrencode-4.1.1" qrencode
+}
+
 build_target() {
 	TARGET=$1
 	case $TARGET in
@@ -223,7 +259,7 @@ build_target() {
 	export PKG_CONFIG_LIBDIR=$P/lib/pkgconfig:$P/share/pkgconfig
 	unset PKG_CONFIG_PATH
 	cross_file
-	for lib in gles zlib libpng freetype expat fontconfig pixman cairo sdl2 openal ffmpeg; do step $lib; done
+	for lib in gles zlib libpng freetype expat fontconfig pixman cairo sdl2 openal ffmpeg curl qrencode; do step $lib; done
 }
 
 for target in "${@:-simulator-x86_64}"; do build_target "$target"; done
