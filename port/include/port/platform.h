@@ -143,6 +143,7 @@ void webGameFrame();
 void iosStartup();
 std::string iosDocuments();
 std::string iosFindGame();
+void iosOpenUrl(const std::string& url);
 void iosWindowInsets(SDL_Window* window, int* left, int* top, int* right, int* bottom);
 #endif
 #ifdef __ANDROID__

@@ -2,6 +2,8 @@
 
 #include <SDL.h>
 #include <dirent.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +97,40 @@ void iosStartup() {
     if (!game.empty() && !getenv("MEDECOMP_GAME")) setenv("MEDECOMP_GAME", game.c_str(), 1);
     fprintf(stderr, "medecomp: iOS, player folder %s, game copy %s\n", files.c_str(),
             game.empty() ? "not chosen" : game.c_str());
+}
+
+namespace {
+// The port has its own objc_msgSend for the game code, so the real Objective-C runtime is reached by handle.
+void openUrlOnMain(void* context) {
+    std::string* url = static_cast<std::string*>(context);
+    static void* objc = dlopen("/usr/lib/libobjc.A.dylib", RTLD_LAZY | RTLD_LOCAL);
+    void* (*getClass)(const char*) = objc ? reinterpret_cast<void* (*)(const char*)>(dlsym(objc, "objc_getClass")) : nullptr;
+    void* (*selector)(const char*) = objc ? reinterpret_cast<void* (*)(const char*)>(dlsym(objc, "sel_registerName")) : nullptr;
+    void* send = objc ? dlsym(objc, "objc_msgSend") : nullptr;
+    bool sent = false;
+    if (getClass && selector && send) {
+        auto get = reinterpret_cast<void* (*)(void*, void*)>(send);
+        auto withText = reinterpret_cast<void* (*)(void*, void*, const char*)>(send);
+        auto withObject = reinterpret_cast<void* (*)(void*, void*, void*)>(send);
+        auto open = reinterpret_cast<void (*)(void*, void*, void*, void*, void*)>(send);
+        void* text = withText(getClass("NSString"), selector("stringWithUTF8String:"), url->c_str());
+        void* link = text ? withObject(getClass("NSURL"), selector("URLWithString:"), text) : nullptr;
+        void* app = get(getClass("UIApplication"), selector("sharedApplication"));
+        void* options = get(getClass("NSDictionary"), selector("dictionary"));
+        if (link && app && options) {
+            open(app, selector("openURL:options:completionHandler:"), link, options, nullptr);
+            sent = true;
+        }
+    }
+    if (!sent) fprintf(stderr, "medecomp: cannot open %s\n", url->c_str());
+    delete url;
+}
+}
+
+// SDL_OpenURL calls -[UIApplication openURL:], which iOS 18 and newer ignore: the link goes through
+// openURL:options:completionHandler:, on the main thread.
+void iosOpenUrl(const std::string& url) {
+    dispatch_async_f(dispatch_get_main_queue(), new std::string(url), openUrlOnMain);
 }
 
 // iOS has no way to relaunch an app. exec of the app's own binary works in the Simulator; where the

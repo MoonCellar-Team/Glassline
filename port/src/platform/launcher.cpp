@@ -1274,6 +1274,10 @@ void openUrl(const std::string& url) {
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank"); }, url.c_str());
     return;
 #endif
+#ifdef MEDECOMP_IOS
+    port::platform::iosOpenUrl(url);
+    return;
+#endif
     if (SDL_OpenURL(url.c_str()) != 0) fprintf(stderr, "medecomp: не открыть %s: %s\n", url.c_str(), SDL_GetError());
 }
 

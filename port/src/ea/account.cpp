@@ -75,6 +75,10 @@ std::string deviceName() {
 #else
     std::string os = "Linux";
 #endif
+#ifdef MEDECOMP_IOS
+    // The host name of an iPhone says nothing ("localhost"), and it is not a PC.
+    return "iPhone / iPad (iOS)";
+#endif
     std::string name = "PC (" + os + (host[0] ? std::string(", ") + host : std::string()) + ")";
     return name.size() > 64 ? name.substr(0, 64) : name;
 }

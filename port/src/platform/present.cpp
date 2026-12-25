@@ -1439,6 +1439,10 @@ void openURL(const char* url) {
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank"); }, url);
     return;
 #endif
+#ifdef MEDECOMP_IOS
+    iosOpenUrl(url);
+    return;
+#endif
     if (SDL_OpenURL(url) != 0) fprintf(stderr, "medecomp: не открыть %s: %s\n", url, SDL_GetError());
 }
 
