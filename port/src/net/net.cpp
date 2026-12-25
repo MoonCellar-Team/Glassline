@@ -152,6 +152,10 @@ bool load() {
     std::string path = exeDir() + "/libGameNetworkingSockets.dll";
 #elif defined(__ANDROID__)
     std::string path = "libGameNetworkingSockets.so";
+#elif defined(MEDECOMP_IOS)
+    std::string path = exeDir() + "/Frameworks/libGameNetworkingSockets.dylib";
+#elif defined(__APPLE__)
+    std::string path = exeDir() + "/lib/libGameNetworkingSockets.dylib";
 #else
     std::string path = exeDir() + "/lib/libGameNetworkingSockets.so";
 #endif

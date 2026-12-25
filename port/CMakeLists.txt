@@ -194,6 +194,12 @@ if(IOS)
         list(APPEND _ios_embed COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_real}
              $<TARGET_BUNDLE_DIR:medecomp>/Frameworks/${_file})
     endforeach()
+    # Multiplayer: GameNetworkingSockets, built by src/net/gns.cmake and loaded by name when a race starts.
+    if(MEDECOMP_GNS_IOS_LIB)
+        list(APPEND _ios_embed COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MEDECOMP_GNS_IOS_LIB}
+             $<TARGET_BUNDLE_DIR:medecomp>/Frameworks/libGameNetworkingSockets.dylib)
+        add_dependencies(medecomp medecomp_gns)
+    endif()
     add_custom_command(TARGET medecomp POST_BUILD ${_ios_embed} VERBATIM)
     # Home-screen icons, scaled from the port's own with sips (always there on the Mac that builds for iOS).
     set(_ios_icons)
