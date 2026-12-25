@@ -56,7 +56,7 @@ struct Shown {
 
 std::vector<Shown> g_shown;
 
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
 const int kInputTexts[] = {0x0812, 0x0813, 0x085e, 0x096b};
 
 bool inputText(int id, const std::string& text) {
@@ -384,7 +384,7 @@ void readTable(const std::string& path) {
         row.text = tab3 + 1;
         g_rows.push_back(row);
         if (row.text.find('{') != std::string::npos
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
             || inputText(id, row.text)
 #endif
         ) rememberHint(id, row.lang, row.text);
@@ -433,7 +433,7 @@ void applyStringOverrides(int pool, midp::array<midp::ReferenceCountedPointer<mi
     if (locale == NULL)
         return;
     int needed = strings.m_length;
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
     const int poolSize = strings.m_length;
 #endif
     for (size_t i = 0; i < g_rows.size(); i++)
@@ -460,7 +460,7 @@ void applyStringOverrides(int pool, midp::array<midp::ReferenceCountedPointer<mi
         const Row& row = g_rows[i];
         if (row.pool != pool || !locale->equals(row.lang.c_str()))
             continue;
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
         if (row.index < poolSize && inputText((row.pool << 11) | row.index, row.text))
             continue;
 #endif
@@ -498,9 +498,9 @@ midp::String* withInputHints(int textId, midp::String* raw, midp::String* locale
     ensureWatch();
     const int device = g_input.load(std::memory_order_relaxed);
     bool pad = device == 1;
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
     const bool touch =
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
         !pad;
 #else
         device == 2;
