@@ -114,10 +114,10 @@ std::string selfPath() {
 namespace {
 
 long start(const std::vector<std::string>& args, const std::vector<std::string>& env, bool search) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     (void)args, (void)env, (void)search;
     return 0;
-#endif
+#else
     std::vector<char*> argv;
     for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
@@ -136,6 +136,7 @@ long start(const std::vector<std::string>& args, const std::vector<std::string>&
                      : posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&actions);
     return err == 0 ? long(pid) : 0;
+#endif
 }
 
 }

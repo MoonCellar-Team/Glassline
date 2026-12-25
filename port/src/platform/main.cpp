@@ -387,6 +387,10 @@ int main(int argc, char** argv) {
 #if defined(__ANDROID__)
     port::platform::androidStartup();
     systemLanguage();
+#elif defined(MEDECOMP_IOS)
+    port::platform::iosStartup();
+    logToFile();
+    crashHandlers();
 #elif defined(_WIN32)
     port::platform::windowsStartup();
     systemLanguage();

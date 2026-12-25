@@ -90,7 +90,9 @@ std::string shellQuote(const std::string& s) {
     return out + "'";
 }
 
+#ifndef MEDECOMP_IOS
 bool haveTool(const char* tool) { return system((std::string("command -v ") + tool + " >/dev/null 2>&1").c_str()) == 0; }
+#endif
 
 struct Filter {
     const char* pattern;
@@ -233,6 +235,10 @@ void pick(Kind kind, const std::string& current, const std::string& title) {
             result = port::platform::androidPickFile(data + (kind == Ipa ? "/game" : "/imports"),
                                                      kind == Png ? "image/png" : "*/*");
         }
+#elif defined(MEDECOMP_IOS)
+        ran = true;
+        if (kind == Ipa) result = port::platform::iosFindGame();
+        (void)folder;
 #elif defined(__APPLE__)
         {
             std::string types;

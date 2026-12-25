@@ -1,4 +1,5 @@
 #include <SDL.h>
+#include <SDL_syswm.h>
 #ifdef __APPLE__
 #include <dlfcn.h>
 #endif
@@ -53,6 +54,9 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE s_webgl;
 void* glProcAddress(const char* name) {
 #ifdef __EMSCRIPTEN__
     return emscripten_webgl_get_proc_address(name);
+#elif defined(MEDECOMP_IOS)
+    static void* gles = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY | RTLD_LOCAL);
+    return gles ? dlsym(gles, name) : nullptr;
 #else
     return SDL_GL_GetProcAddress(name);
 #endif
@@ -329,8 +333,19 @@ bool createFramebuffer() {
 GLuint s_turnFbo, s_turnTex;
 int s_turnW, s_turnH;
 
+// The screen's framebuffer: 0 everywhere but iOS, where SDL draws into a framebuffer of its own view.
+GLuint screenFbo() {
+#ifdef MEDECOMP_IOS
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (s_window && SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT)
+        return info.info.uikit.framebuffer;
+#endif
+    return 0;
+}
+
 GLuint outputTarget(int quarter, int* w, int* h) {
-    if (!quarter) return 0;
+    if (!quarter) return screenFbo();
     std::swap(*w, *h);
     if (!s_turnFbo || s_turnW != *w || s_turnH != *h) {
         if (!s_turnTex) gl.GenTextures(1, &s_turnTex);
@@ -353,7 +368,7 @@ void outputTurned(int quarter, int pw, int ph) {
     static const GLfloat pos[] = {-1, 1, 1, 1, -1, -1, 1, -1};
     static const GLfloat cw[] = {0, 0, 0, 1, 1, 0, 1, 1};
     static const GLfloat ccw[] = {1, 1, 1, 0, 0, 1, 0, 0};
-    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, screenFbo());
     gl.Viewport(0, 0, pw, ph);
     gl.UseProgram(s_program);
     gl.Uniform1i(s_uniTex, 0);
@@ -754,7 +769,19 @@ bool makeCurrent(bool on) {
 }
 
 void swapWindow() {
-#ifndef __EMSCRIPTEN__
+#ifdef MEDECOMP_IOS
+    // SDL presents whichever renderbuffer is bound and expects it to be its view's own; the game binds others.
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    GLint bound = 0;
+    const bool view = SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT;
+    if (view) {
+        gl.GetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, info.info.uikit.colorbuffer);
+    }
+    SDL_GL_SwapWindow(s_window);
+    if (view) gl.BindRenderbuffer(GL_RENDERBUFFER, GLuint(bound));
+#elif !defined(__EMSCRIPTEN__)
     SDL_GL_SwapWindow(s_window);
 #endif
 }
@@ -976,6 +1003,11 @@ bool createWindow(const char* title) {
             fps == kFrameRateDisplay ? "как у экрана" : fps == kFrameRateUnlimited ? "без ограничения" : std::to_string(fps).c_str(),
             refresh, vsync ? "вкл." : "выкл.", s_timerRate.load());
     if (!loadGL()) return false;
+#ifdef MEDECOMP_IOS
+    // The Simulator draws on the CPU: the FSR pass alone takes seconds a frame there.
+    if (const char* renderer = reinterpret_cast<const char*>(gl.GetString(GL_RENDERER)))
+        if (strstr(renderer, "Software") && Upscale(s_upscale.load()) != Upscale::Nearest) s_upscale = int(Upscale::Linear);
+#endif
 #ifdef __EMSCRIPTEN__
     GLint attribs = 0;
     gl.GetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attribs);

@@ -5,6 +5,10 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(MEDECOMP_M32 "32-битная сборка" ON)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(IOS ON)
+    enable_language(OBJCXX)
+endif()
 if(ANDROID OR APPLE OR EMSCRIPTEN)
     set(MEDECOMP_M32 OFF CACHE BOOL "32-битная сборка" FORCE)
 endif()
@@ -40,7 +44,7 @@ macro(medecomp_pkg module)
     endif()
     string(MAKE_C_IDENTIFIER "${module}" _id)
     pkg_check_modules(PKG_${_id} REQUIRED ${module})
-    if(ANDROID OR EMSCRIPTEN)
+    if(ANDROID OR EMSCRIPTEN OR IOS)
         list(APPEND MEDECOMP_LINK_FLAGS ${PKG_${_id}_STATIC_LDFLAGS})
     else()
         list(APPEND MEDECOMP_LINK_FLAGS ${PKG_${_id}_LDFLAGS})
@@ -88,6 +92,14 @@ set(STUB_SYSTEM_FLAGS --flag=-lm --flag=-lpthread)
 if(ANDROID)
     set(STUB_SYSTEM_FLAGS --flag=--target=${CMAKE_CXX_COMPILER_TARGET} --flag=-static-libstdc++ --flag=-shared
         --flag=-Wl,--no-undefined --flag=-lm --flag=-llog --flag=-landroid --flag=-lOpenSLES)
+elseif(IOS)
+    if(CMAKE_OSX_SYSROOT MATCHES "simulator")
+        set(_ios_min -mios-simulator-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+    else()
+        set(_ios_min -miphoneos-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+    endif()
+    set(STUB_SYSTEM_FLAGS --flag=-arch --flag=${CMAKE_OSX_ARCHITECTURES} --flag=-isysroot --flag=${CMAKE_OSX_SYSROOT}
+        --flag=${_ios_min} --flag=-lm --flag=-lpthread)
 elseif(EMSCRIPTEN)
     set(STUB_SYSTEM_FLAGS --flag=-pthread --flag=-sWASMFS --flag=-sFULL_ES2 --flag=-sMAX_WEBGL_VERSION=2
         --flag=-fexceptions --flag=-sFETCH)
@@ -140,6 +152,35 @@ if(EMSCRIPTEN)
         "SHELL:--preload-file \"${CMAKE_BINARY_DIR}/branding@/branding\"")
     set_property(TARGET medecomp APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html
         ${CMAKE_CURRENT_SOURCE_DIR}/web/pre.js ${CMAKE_CURRENT_SOURCE_DIR}/web/asyncify.json)
+endif()
+if(IOS)
+    set(MEDECOMP_IOS_BUNDLE_ID "glassline.port.ios" CACHE STRING "CFBundleIdentifier of the iOS app")
+    file(GLOB _ios_config ${ROOT}/config/*.tsv)
+    file(GLOB _ios_achievements ${ROOT}/config/achievements/*)
+    file(GLOB _ios_branding ${CMAKE_CURRENT_SOURCE_DIR}/branding/*.png)
+    target_sources(medecomp PRIVATE ${_ios_config} ${_ios_achievements} ${_ios_branding})
+    set_source_files_properties(${_ios_config} PROPERTIES MACOSX_PACKAGE_LOCATION config HEADER_FILE_ONLY ON)
+    set_source_files_properties(${_ios_achievements} PROPERTIES MACOSX_PACKAGE_LOCATION config/achievements HEADER_FILE_ONLY ON)
+    set_source_files_properties(${_ios_branding} PROPERTIES MACOSX_PACKAGE_LOCATION branding HEADER_FILE_ONLY ON)
+    set_target_properties(medecomp PROPERTIES
+        MACOSX_BUNDLE ON
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
+        MACOSX_BUNDLE_GUI_IDENTIFIER ${MEDECOMP_IOS_BUNDLE_ID}
+        MACOSX_BUNDLE_BUNDLE_VERSION 1
+        MACOSX_BUNDLE_SHORT_VERSION_STRING 1.0
+        BUILD_RPATH "@executable_path/Frameworks")
+    # Shared libraries go into the app: SDL2 (it needs the real Objective-C runtime, the port has its own
+    # objc_msgSend for the game code) and OpenAL (the port wraps al* and calls the real ones with RTLD_NEXT).
+    set(_ios_embed COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_DIR:medecomp>/Frameworks)
+    foreach(_lib sdl2:libSDL2-2.0.0.dylib openal:libopenal.1.dylib)
+        string(REGEX REPLACE ":.*" "" _pkg ${_lib})
+        string(REGEX REPLACE ".*:" "" _file ${_lib})
+        pkg_get_variable(_dir ${_pkg} libdir)
+        get_filename_component(_real ${_dir}/${_file} REALPATH)
+        list(APPEND _ios_embed COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_real}
+             $<TARGET_BUNDLE_DIR:medecomp>/Frameworks/${_file})
+    endforeach()
+    add_custom_command(TARGET medecomp POST_BUILD ${_ios_embed} VERBATIM)
 endif()
 if(WIN32)
     enable_language(RC)
