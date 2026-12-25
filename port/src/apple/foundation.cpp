@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <string.h>
+#include <errno.h>
 
 #include <mutex>
 #include <string>
@@ -234,6 +236,7 @@ void* NSFileManager_attributesOfFileSystem(void* self, void* path, void** error)
 void* NSFileManager_attributesOfFileSystem(void* self, void* path, void** error) {
     struct statvfs fs;
     if (statvfs(port::cf::utf8(path).c_str(), &fs) != 0) {
+        fprintf(stderr, "medecomp: statvfs %s: %s\n", port::cf::utf8(path).c_str(), strerror(errno));
         if (error) *error = nullptr;
         return nullptr;
     }
