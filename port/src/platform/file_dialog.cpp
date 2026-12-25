@@ -233,6 +233,30 @@ void pick(Kind kind, const std::string& current, const std::string& title) {
             result = port::platform::androidPickFile(data + (kind == Ipa ? "/game" : "/imports"),
                                                      kind == Png ? "image/png" : "*/*");
         }
+#elif defined(__APPLE__)
+        {
+            std::string types;
+            std::string pattern = filter.pattern;
+            for (size_t at = 0; at < pattern.size();) {
+                size_t end = pattern.find(' ', at);
+                if (end == std::string::npos) end = pattern.size();
+                std::string ext = pattern.substr(at, end - at);
+                if (ext.compare(0, 2, "*.") == 0) types += (types.empty() ? "\"" : ", \"") + ext.substr(2) + "\"";
+                at = end + 1;
+            }
+            std::string choose = folder ? "choose folder with prompt (item 1 of argv) default location (POSIX file (item 2 of argv))"
+                                        : "choose file with prompt (item 1 of argv)" +
+                                              (types.empty() ? std::string() : " of type {" + types + "}") +
+                                              " default location (POSIX file (item 2 of argv))";
+            std::string cmd = "/usr/bin/osascript -e 'on run argv' -e 'activate' -e " + shellQuote("POSIX path of (" + choose + ")") +
+                              " -e 'end run' " + shellQuote(title.empty() ? std::string(filter.label) : title) + " " + shellQuote(start);
+            if (FILE* p = popen((cmd + " 2>/dev/null").c_str(), "r")) {
+                ran = true;
+                char buf[4096];
+                while (fgets(buf, sizeof buf, p)) result += buf;
+                pclose(p);
+            }
+        }
 #else
         const char* desktop = getenv("XDG_CURRENT_DESKTOP");
         bool kde = desktop && strstr(desktop, "KDE");

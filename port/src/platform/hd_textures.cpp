@@ -48,6 +48,10 @@ const char* const kToolSha256 = "e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9
 const char* const kToolUrl =
     "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
 const char* const kToolSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
+#elif defined(__APPLE__)
+const char* const kToolUrl =
+    "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip";
+const char* const kToolSha256 = "e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a";
 #else
 const char* const kToolUrl = "";
 const char* const kToolSha256 = "";

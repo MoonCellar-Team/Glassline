@@ -104,7 +104,7 @@ bool load() {
     std::lock_guard<std::mutex> lock(s_mu);
     if (s_tried) return s_ok;
     s_tried = true;
-    const char* names[] = {getenv("MEDECOMP_CURL"), "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so"};
+    const char* names[] = {getenv("MEDECOMP_CURL"), "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so", "libcurl.4.dylib", "/usr/lib/libcurl.4.dylib"};
     void* lib = nullptr;
     for (const char* name : names)
         if (name && *name && (lib = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;

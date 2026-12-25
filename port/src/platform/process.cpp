@@ -108,7 +108,9 @@ std::string selfPath() {
     ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
     return n > 0 ? std::string(buf, size_t(n)) : std::string();
 }
+#endif
 
+#ifndef _WIN32
 namespace {
 
 long start(const std::vector<std::string>& args, const std::vector<std::string>& env, bool search) {

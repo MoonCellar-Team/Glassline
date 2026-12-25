@@ -1,4 +1,7 @@
 #include <SDL.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_asm.h>
 #include <emscripten/html5.h>
@@ -721,12 +724,32 @@ float displayScale(SDL_Window* window, int drawableWidth) {
     return dpi / 96.0f > 4.0f ? 4.0f : dpi / 96.0f;
 }
 
+#ifdef __APPLE__
+void* s_cglContext = nullptr;
+void* cglCurrent() {
+    static void* (*get)() = reinterpret_cast<void* (*)()>(dlsym(RTLD_DEFAULT, "CGLGetCurrentContext"));
+    return get ? get() : nullptr;
+}
+void cglRestore() {
+    static int (*set)(void*) = reinterpret_cast<int (*)(void*)>(dlsym(RTLD_DEFAULT, "CGLSetCurrentContext"));
+    if (!s_cglContext || !set || cglCurrent()) return;
+    static bool said = false;
+    if (!said) fprintf(stderr, "medecomp: ANGLE (OpenGL): контекст CGL не текущий в этом потоке — ставим сами\n");
+    said = true;
+    set(s_cglContext);
+}
+#endif
+
 bool makeCurrent(bool on) {
 #ifdef __EMSCRIPTEN__
     port::gfx::t_glCurrent = on;
     return emscripten_webgl_make_context_current(on ? s_webgl : 0) == EMSCRIPTEN_RESULT_SUCCESS;
 #else
-    return SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+    bool ok = SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+#ifdef __APPLE__
+    if (ok && on) cglRestore();
+#endif
+    return ok;
 #endif
 }
 
@@ -881,6 +904,10 @@ bool createWindow(const char* title) {
     }
 #endif
     if (!s_context) return false;
+#ifdef __APPLE__
+    s_cglContext = cglCurrent();
+    fprintf(stderr, "medecomp: контекст CGL под ANGLE: %p\n", s_cglContext);
+#endif
     s_owner = std::this_thread::get_id();
     s_mainThread = s_owner;
 #ifdef __ANDROID__
