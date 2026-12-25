@@ -44,7 +44,9 @@ struct CairoHolder {
 }
 
 std::recursive_mutex& textMutex() {
-    static std::recursive_mutex m;
+    // Never destroyed: font caches built before the first lock outlive a plain static at exit, and their
+    // ~FontData would lock a dead mutex (macOS reports that as an exception, so the game aborted on quit)
+    static std::recursive_mutex& m = *new std::recursive_mutex;
     return m;
 }
 
