@@ -85,8 +85,49 @@ jobs:
           name: web
           path: build/release/*-web-*.zip
 
+  mac:
+    # One .dmg per processor, each built on a Mac of that kind; it runs on that runner's macOS or newer
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Libraries
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install cmake pkg-config sdl2 openal-soft cairo freetype fontconfig curl qrencode
+      - name: Build
+        run: ./build.sh mac "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mac-${{ matrix.arch }}
+          path: build/release/*-macos-${{ matrix.arch }}-*.dmg
+          if-no-files-found: error
+
+  ios:
+    # An unsigned .ipa: whoever installs it signs it with their own Apple ID
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: brew install cmake pkg-config meson ninja gperf
+      - name: Build
+        run: ./build.sh ios "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ios
+          path: build/release/*-ios-*.ipa
+          if-no-files-found: error
+
   release:
-    needs: [linux, windows, android, web]
+    needs: [linux, windows, android, mac, ios, web]
     runs-on: ubuntu-24.04
     # The update signature is trusted by the launcher's updater: the job waits for a person to approve it (the
     # environment's required reviewers) after the builds, and the key is the environment's secret

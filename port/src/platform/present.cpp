@@ -1,4 +1,11 @@
 #include <SDL.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <SDL_syswm.h>
+#endif
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_asm.h>
 #include <emscripten/html5.h>
@@ -50,6 +57,9 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE s_webgl;
 void* glProcAddress(const char* name) {
 #ifdef __EMSCRIPTEN__
     return emscripten_webgl_get_proc_address(name);
+#elif defined(MEDECOMP_IOS)
+    static void* gles = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY | RTLD_LOCAL);
+    return gles ? dlsym(gles, name) : nullptr;
 #else
     return SDL_GL_GetProcAddress(name);
 #endif
@@ -326,8 +336,19 @@ bool createFramebuffer() {
 GLuint s_turnFbo, s_turnTex;
 int s_turnW, s_turnH;
 
+// The screen's framebuffer: 0 everywhere but iOS, where SDL draws into a framebuffer of its own view.
+GLuint screenFbo() {
+#ifdef MEDECOMP_IOS
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (s_window && SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT)
+        return info.info.uikit.framebuffer;
+#endif
+    return 0;
+}
+
 GLuint outputTarget(int quarter, int* w, int* h) {
-    if (!quarter) return 0;
+    if (!quarter) return screenFbo();
     std::swap(*w, *h);
     if (!s_turnFbo || s_turnW != *w || s_turnH != *h) {
         if (!s_turnTex) gl.GenTextures(1, &s_turnTex);
@@ -350,7 +371,7 @@ void outputTurned(int quarter, int pw, int ph) {
     static const GLfloat pos[] = {-1, 1, 1, 1, -1, -1, 1, -1};
     static const GLfloat cw[] = {0, 0, 0, 1, 1, 0, 1, 1};
     static const GLfloat ccw[] = {1, 1, 1, 0, 0, 1, 0, 0};
-    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, screenFbo());
     gl.Viewport(0, 0, pw, ph);
     gl.UseProgram(s_program);
     gl.Uniform1i(s_uniTex, 0);
@@ -721,17 +742,49 @@ float displayScale(SDL_Window* window, int drawableWidth) {
     return dpi / 96.0f > 4.0f ? 4.0f : dpi / 96.0f;
 }
 
+#ifdef __APPLE__
+void* s_cglContext = nullptr;
+void* cglCurrent() {
+    static void* (*get)() = reinterpret_cast<void* (*)()>(dlsym(RTLD_DEFAULT, "CGLGetCurrentContext"));
+    return get ? get() : nullptr;
+}
+void cglRestore() {
+    static int (*set)(void*) = reinterpret_cast<int (*)(void*)>(dlsym(RTLD_DEFAULT, "CGLSetCurrentContext"));
+    if (!s_cglContext || !set || cglCurrent()) return;
+    static bool said = false;
+    if (!said) fprintf(stderr, "medecomp: ANGLE (OpenGL): контекст CGL не текущий в этом потоке — ставим сами\n");
+    said = true;
+    set(s_cglContext);
+}
+#endif
+
 bool makeCurrent(bool on) {
 #ifdef __EMSCRIPTEN__
     port::gfx::t_glCurrent = on;
     return emscripten_webgl_make_context_current(on ? s_webgl : 0) == EMSCRIPTEN_RESULT_SUCCESS;
 #else
-    return SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+    bool ok = SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+#ifdef __APPLE__
+    if (ok && on) cglRestore();
+#endif
+    return ok;
 #endif
 }
 
 void swapWindow() {
-#ifndef __EMSCRIPTEN__
+#ifdef MEDECOMP_IOS
+    // SDL presents whichever renderbuffer is bound and expects it to be its view's own; the game binds others.
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    GLint bound = 0;
+    const bool view = SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT;
+    if (view) {
+        gl.GetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, info.info.uikit.colorbuffer);
+    }
+    SDL_GL_SwapWindow(s_window);
+    if (view) gl.BindRenderbuffer(GL_RENDERBUFFER, GLuint(bound));
+#elif !defined(__EMSCRIPTEN__)
     SDL_GL_SwapWindow(s_window);
 #endif
 }
@@ -881,6 +934,10 @@ bool createWindow(const char* title) {
     }
 #endif
     if (!s_context) return false;
+#ifdef __APPLE__
+    s_cglContext = cglCurrent();
+    fprintf(stderr, "medecomp: контекст CGL под ANGLE: %p\n", s_cglContext);
+#endif
     s_owner = std::this_thread::get_id();
     s_mainThread = s_owner;
 #ifdef __ANDROID__
@@ -904,6 +961,18 @@ bool createWindow(const char* title) {
             SDL_GetWindowSize(s_window, &aw, &ah);
         }
 #ifdef __ANDROID__
+        if (aw < ah) std::swap(aw, ah);
+#endif
+#ifdef MEDECOMP_IOS
+        // UIKit gives sizes in points (a third of the pixels on a 3x phone): size the frame for the pixels
+        // SDL really draws to. Not in the Simulator, which draws on the CPU.
+#if !TARGET_OS_SIMULATOR
+        if (!forced) {
+            int pw = 0, ph = 0;
+            SDL_GL_GetDrawableSize(s_window, &pw, &ph);
+            if (pw > 0 && ph > 0) aw = pw, ah = ph;
+        }
+#endif
         if (aw < ah) std::swap(aw, ah);
 #endif
     }
@@ -949,6 +1018,11 @@ bool createWindow(const char* title) {
             fps == kFrameRateDisplay ? "как у экрана" : fps == kFrameRateUnlimited ? "без ограничения" : std::to_string(fps).c_str(),
             refresh, vsync ? "вкл." : "выкл.", s_timerRate.load());
     if (!loadGL()) return false;
+#ifdef MEDECOMP_IOS
+    // The Simulator draws on the CPU: the FSR pass alone takes seconds a frame there.
+    if (const char* renderer = reinterpret_cast<const char*>(gl.GetString(GL_RENDERER)))
+        if (strstr(renderer, "Software") && Upscale(s_upscale.load()) != Upscale::Nearest) s_upscale = int(Upscale::Linear);
+#endif
 #ifdef __EMSCRIPTEN__
     GLint attribs = 0;
     gl.GetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attribs);
@@ -1363,6 +1437,10 @@ void stopTextInput() { SDL_StopTextInput(); }
 void openURL(const char* url) {
 #ifdef __EMSCRIPTEN__
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank"); }, url);
+    return;
+#endif
+#ifdef MEDECOMP_IOS
+    iosOpenUrl(url);
     return;
 #endif
     if (SDL_OpenURL(url) != 0) fprintf(stderr, "medecomp: не открыть %s: %s\n", url, SDL_GetError());

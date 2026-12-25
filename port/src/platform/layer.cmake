@@ -28,3 +28,7 @@ list(APPEND MEDECOMP_INCLUDE_DIRS ${MEDECOMP_MONOCYPHER})
 if(WIN32)
     list(APPEND MEDECOMP_LINK_FLAGS -lole32 -luuid)
 endif()
+
+if(IOS)
+    list(APPEND MEDECOMP_LINK_FLAGS -lSDL2main)
+endif()

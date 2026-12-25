@@ -168,8 +168,74 @@ function(medecomp_gns_android prefix done timestamp jobs)
     add_dependencies(medecomp_gns medecomp_gns_build)
 endfunction()
 
+function(medecomp_gns_ios prefix done timestamp jobs)
+    set(host ${MEDECOMP_EXT_DIR}/gns-host)
+    set(ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}
+            -DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET} -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_INSTALL_PREFIX=${prefix} -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+            -DCMAKE_FIND_ROOT_PATH=${prefix})
+    if(CMAKE_OSX_SYSROOT MATCHES "[sS]imulator")
+        set(target iossimulator-${CMAKE_OSX_ARCHITECTURES}-xcrun)
+        set(min -mios-simulator-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+    else()
+        set(target ios64-xcrun)
+        set(min -miphoneos-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET})
+    endif()
+    # OpenSSL's xcrun targets pick the compiler themselves: the cross compiler of this build must not reach them.
+    set(sslenv ${CMAKE_COMMAND} -E env --unset=CC --unset=CXX --unset=AR --unset=RANLIB --unset=CFLAGS
+               --unset=CXXFLAGS --unset=CPPFLAGS --unset=LDFLAGS)
+    if(EXISTS ${done})
+        add_custom_target(medecomp_gns_build)
+    else()
+        ExternalProject_Add(medecomp_openssl
+            URL https://github.com/openssl/openssl/releases/download/openssl-${MEDECOMP_OPENSSL_VERSION}/openssl-${MEDECOMP_OPENSSL_VERSION}.tar.gz
+            URL_HASH SHA256=${MEDECOMP_OPENSSL_SHA256}
+            ${timestamp}
+            PREFIX ${MEDECOMP_EXT_DIR}/gns-build/openssl
+            BUILD_IN_SOURCE ON
+            CONFIGURE_COMMAND ${sslenv} perl <SOURCE_DIR>/Configure ${target} ${min}
+                no-shared no-tests no-apps no-docs no-module no-legacy -fPIC
+                --prefix=${prefix} --libdir=lib --openssldir=/nonexistent/medecomp-openssl
+            BUILD_COMMAND ${sslenv} make -j${jobs} build_libs
+            INSTALL_COMMAND ${sslenv} make install_dev
+                COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/LICENSE.txt ${prefix}/licenses/OpenSSL.txt)
+        medecomp_gns_protobuf(medecomp_protoc_host ${host} "${timestamp}" ${jobs} ON
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cc -DCMAKE_CXX_COMPILER=c++
+            "-DCMAKE_CXX_FLAGS=${MEDECOMP_HOST_CXX_FLAGS}")
+        medecomp_gns_protobuf(medecomp_protobuf ${prefix} "${timestamp}" ${jobs} OFF ${ios})
+        ExternalProject_Add(medecomp_gns_build
+            DEPENDS medecomp_openssl medecomp_protoc_host medecomp_protobuf
+            URL https://github.com/ValveSoftware/GameNetworkingSockets/archive/refs/tags/v${MEDECOMP_GNS_VERSION}.tar.gz
+            URL_HASH SHA256=${MEDECOMP_GNS_SHA256}
+            ${timestamp}
+            PREFIX ${MEDECOMP_EXT_DIR}/gns-build/gns
+            CMAKE_ARGS ${ios}
+                -DProtobuf_DIR=${prefix}/lib/cmake/protobuf
+                -Dprotobuf_DIR=${prefix}/lib/cmake/protobuf
+                -DProtobuf_PROTOC_EXECUTABLE=${host}/bin/protoc
+                -DBUILD_SHARED_LIB=ON
+                -DBUILD_STATIC_LIB=OFF
+                -DProtobuf_USE_STATIC_LIBS=ON
+                -DUSE_CRYPTO=OpenSSL
+                -DOPENSSL_ROOT_DIR=${prefix}
+                -DOPENSSL_USE_STATIC_LIBS=TRUE
+                -DCMAKE_INSTALL_NAME_DIR=@rpath
+                -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON
+                "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-dead_strip"
+            INSTALL_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target install
+                COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/LICENSE ${prefix}/licenses/GameNetworkingSockets.txt
+                COMMAND ${CMAKE_COMMAND} -E touch ${done})
+    endif()
+    # On iOS the library installs as a framework. Its binary goes into the app's Frameworks as a plain
+    # .dylib (port/CMakeLists.txt), next to the other shared ones.
+    set(MEDECOMP_GNS_IOS_LIB ${prefix}/lib/GameNetworkingSockets.framework/GameNetworkingSockets PARENT_SCOPE)
+    add_custom_target(medecomp_gns ALL)
+    add_dependencies(medecomp_gns medecomp_gns_build)
+endfunction()
+
 function(medecomp_gns_bundle)
-    if(MEDECOMP_M32 OR NOT MEDECOMP_GNS_BUNDLE OR NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR ANDROID))
+    if(MEDECOMP_M32 OR NOT MEDECOMP_GNS_BUNDLE OR NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR IOS OR WIN32 OR ANDROID))
         return()
     endif()
     include(ExternalProject)
@@ -187,6 +253,13 @@ function(medecomp_gns_bundle)
         -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}"
         "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}")
+    # macOS: Apple's linker has no --exclude-libs and no -s, and the library is a .dylib.
+    set(file libGameNetworkingSockets.so)
+    set(hide "-Wl,--exclude-libs,ALL -s")
+    if(APPLE)
+        set(file libGameNetworkingSockets.dylib)
+        set(hide "-Wl,-dead_strip")
+    endif()
     set(timestamp)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
         set(timestamp DOWNLOAD_EXTRACT_TIMESTAMP ON)
@@ -198,6 +271,11 @@ function(medecomp_gns_bundle)
     endif()
     if(ANDROID)
         medecomp_gns_android(${prefix} ${done} "${timestamp}" ${jobs})
+        return()
+    endif()
+    if(IOS)
+        medecomp_gns_ios(${prefix} ${done} "${timestamp}" ${jobs})
+        set(MEDECOMP_GNS_IOS_LIB ${MEDECOMP_GNS_IOS_LIB} PARENT_SCOPE)
         return()
     endif()
     medecomp_nospace(cc ${CMAKE_C_COMPILER})
@@ -231,7 +309,7 @@ function(medecomp_gns_bundle)
                 -DUSE_CRYPTO=OpenSSL
                 -DOPENSSL_ROOT_DIR=${prefix}
                 -DOPENSSL_USE_STATIC_LIBS=TRUE
-                "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS} -Wl,--exclude-libs,ALL -s"
+                "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS} ${hide}"
             INSTALL_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target install
                 COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/LICENSE ${prefix}/licenses/GameNetworkingSockets.txt
                 COMMAND ${CMAKE_COMMAND} -E touch ${done})
@@ -239,7 +317,7 @@ function(medecomp_gns_bundle)
     set(out ${CMAKE_BINARY_DIR}/lib)
     add_custom_target(medecomp_gns ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory ${out}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${prefix}/lib/libGameNetworkingSockets.so ${out}/
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${prefix}/lib/${file} ${out}/
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${prefix}/licenses/GameNetworkingSockets.txt
                 ${out}/GameNetworkingSockets-LICENSE.txt
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${prefix}/licenses/protobuf.txt ${out}/protobuf-LICENSE.txt

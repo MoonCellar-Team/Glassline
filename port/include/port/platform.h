@@ -6,7 +6,7 @@
 
 struct SDL_Window;
 
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
 #define MEDECOMP_ONE_PROCESS 1
 #endif
 
@@ -138,6 +138,13 @@ void webGameSelected();
 SDL_Window* webTakeLauncherWindow();
 void webGameStep(std::function<bool()> step);
 void webGameFrame();
+#endif
+#ifdef MEDECOMP_IOS
+void iosStartup();
+std::string iosDocuments();
+std::string iosFindGame();
+void iosOpenUrl(const std::string& url);
+void iosWindowInsets(SDL_Window* window, int* left, int* top, int* right, int* bottom);
 #endif
 #ifdef __ANDROID__
 void androidStartup();

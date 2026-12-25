@@ -75,6 +75,10 @@ std::string deviceName() {
 #else
     std::string os = "Linux";
 #endif
+#ifdef MEDECOMP_IOS
+    // The host name of an iPhone says nothing ("localhost"), and it is not a PC.
+    return "iPhone / iPad (iOS)";
+#endif
     std::string name = "PC (" + os + (host[0] ? std::string(", ") + host : std::string()) + ")";
     return name.size() > 64 ? name.substr(0, 64) : name;
 }
@@ -215,7 +219,7 @@ bool qrCode(const std::string& text, int* width, std::vector<bool>* modules) {
         std::lock_guard<std::mutex> lock(mu);
         if (!tried) {
             tried = true;
-            static const char* const names[] = {"libqrencode.so.4", "libqrencode.so", nullptr};
+            static const char* const names[] = {"libqrencode.so.4", "libqrencode.so", "@rpath/libqrencode.4.dylib", nullptr};
             void* lib = nullptr;
             if (openLib(names, &lib)) {
                 encode = (QRcode * (*)(const char*, int, int, int, int)) dlsym(lib, "QRcode_encodeString");

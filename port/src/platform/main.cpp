@@ -383,10 +383,22 @@ void systemLanguage() {
 }
 #endif
 
+#ifdef MEDECOMP_IOS
+static int portMain(int argc, char** argv);
+// SDL keeps the UIKit run loop going after main returns, which leaves a blank screen: leave the app,
+// so that iOS shows the home screen.
+int main(int argc, char** argv) { exit(portMain(argc, argv)); }
+static int portMain(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
 #if defined(__ANDROID__)
     port::platform::androidStartup();
     systemLanguage();
+#elif defined(MEDECOMP_IOS)
+    port::platform::iosStartup();
+    logToFile();
+    crashHandlers();
 #elif defined(_WIN32)
     port::platform::windowsStartup();
     systemLanguage();

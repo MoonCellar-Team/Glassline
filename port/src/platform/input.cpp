@@ -871,7 +871,21 @@ bool inputEvent(const SDL_Event& e) {
     return false;
 }
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
+#ifdef MEDECOMP_IOS
+// Quarter turns of the screen from portrait, counted the way Android's Display.getRotation() counts them.
+int displayRotation() {
+    switch (SDL_GetDisplayOrientation(0)) {
+    case SDL_ORIENTATION_LANDSCAPE: return 1;
+    case SDL_ORIENTATION_PORTRAIT_FLIPPED: return 2;
+    case SDL_ORIENTATION_LANDSCAPE_FLIPPED: return 3;
+    default: return 0;
+    }
+}
+#else
+int displayRotation() { return androidDisplayRotation(); }
+#endif
+
 SDL_Sensor* s_accel;
 bool s_accelTried;
 int s_rotation;
@@ -889,7 +903,7 @@ void accelTilt(Uint32 now) {
     float a[3];
     if (SDL_SensorGetData(s_accel, a, 3) != 0) return;
     if (!s_rotationAt || now - s_rotationAt > 500) {
-        s_rotation = (androidDisplayRotation() + turn::quarter(SDL_GetKeyboardFocus())) & 3;
+        s_rotation = (displayRotation() + turn::quarter(SDL_GetKeyboardFocus())) & 3;
         s_rotationAt = now | 1;
     }
     float sx = a[0], sy = a[1];
@@ -904,7 +918,7 @@ void accelTilt(Uint32 now) {
 
 void inputUpdate() {
     Uint32 now = SDL_GetTicks();
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     accelTilt(now);
 #endif
     static bool loaded = (loadScript(), true);

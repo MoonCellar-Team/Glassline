@@ -565,7 +565,7 @@ void languageSection(std::string* language, float scale) {
 std::string s_hdGame;
 
 inline bool compactButton(const char* label) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     return ImGui::Button(label, ImVec2(0, ImGui::GetFrameHeight()));
 #else
     return ImGui::SmallButton(label);
@@ -642,7 +642,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
                            : L("Этот браузер не поддерживает полноэкранный режим страницы. Игра работает во вкладке.",
                                "This browser does not support fullscreen pages. The game runs in the tab."));
     const int display = screen->display;
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(MEDECOMP_IOS)
     int displays = std::max(1, SDL_GetNumVideoDisplays());
     if (screen->display < 0 || screen->display >= displays) screen->display = 0;
     auto displayName = [](int i) {
@@ -669,7 +669,7 @@ void displayTab(bool* original, int* mode, int* fps, int* upscale, float* sharpn
     const int display = screen->display;
 
     mcui::SectionTitle(L("Режим окна игры", "Game window"));
-#ifndef __ANDROID__
+#if !defined(__ANDROID__) && !defined(MEDECOMP_IOS)
     launcherHelp(L("В игре F11 или Alt+Enter переключают окно и весь экран — выбор запоминается.",
                                "In game, F11 or Alt+Enter switch between windowed and fullscreen; the choice is kept."));
 #endif
@@ -1272,6 +1272,10 @@ void openUrl(const std::string& url) {
     if (getenv("MEDECOMP_LAUNCHER_SHOT")) return;
 #ifdef __EMSCRIPTEN__
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank"); }, url.c_str());
+    return;
+#endif
+#ifdef MEDECOMP_IOS
+    port::platform::iosOpenUrl(url);
     return;
 #endif
     if (SDL_OpenURL(url.c_str()) != 0) fprintf(stderr, "medecomp: не открыть %s: %s\n", url.c_str(), SDL_GetError());
@@ -2426,7 +2430,7 @@ void cloudHeaderStatus(float right, float y, float scale) {
 }
 
 const char* portDescription() {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     return L("Порт для Mirror's Edge (iPad)", "Port for Mirror's Edge (iPad)");
 #else
     return L("PC-порт для Mirror's Edge (iPad)", "PC port for Mirror's Edge (iPad)");
@@ -2618,7 +2622,7 @@ bool runWindow(std::string* path) {
         pointsW = kWidth;
         pointsH = kHeight;
     }
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     const Uint32 kFlags = SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_ALLOW_HIGHDPI;
 #elif defined(__EMSCRIPTEN__)
     const Uint32 kFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
@@ -2649,12 +2653,22 @@ bool runWindow(std::string* path) {
         float fit = std::min(0.9f * area.w / 760, 0.9f * area.h / 680);
         scale = std::max(1.0f, std::min(scale, fit));
     }
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
+#ifdef MEDECOMP_IOS
+    // UIKit sizes the window in points, so the launcher lays out in points and the density is 1.
+    const float mobileDensity = 1.0f;
+    {
+        int pointW = 0, pointH = 0;
+        SDL_GetWindowSize(window, &pointW, &pointH);
+        scale = 0.8f * std::max(1.0f, std::min(std::max(pointW, pointH) / 900.0f, std::min(pointW, pointH) / 600.0f));
+    }
+#else
     const float mobileDensity = port::platform::androidDensity();
     const float compact = 0.8f * std::max(1.0f, std::min(port::platform::displayScale(window, pixelW),
                                         std::min(std::max(pixelW, pixelH) / 900.0f, std::min(pixelW, pixelH) / 600.0f)));
     const float readable = std::min(0.8f * mobileDensity, std::max(pixelW, pixelH) / 780.0f);
     scale = std::max(compact, readable);
+#endif
 #elif defined(__EMSCRIPTEN__)
     scale = 0.8f * std::max(1.0f, std::min(createW / 900.0f, createH / 600.0f));
     (void)userResized;
@@ -2698,7 +2712,7 @@ bool runWindow(std::string* path) {
     ImGui::GetCurrentContext()->ConfigNavWindowingKeyPrev = 0;
     if (!loadLauncherFont()) s_russian = false;
     mcui::ApplyStyle(scale);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
     {
         ImGuiStyle& style = ImGui::GetStyle();
         const float text = mcui::kTextBody * scale;
@@ -2907,7 +2921,7 @@ bool runWindow(std::string* path) {
         }
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
         const bool fullScroll = true;
         bool fixedFooter = true;
 #else
@@ -2923,9 +2937,13 @@ bool runWindow(std::string* path) {
         float contentPadX = layout.WindowPadding.x;
         float contentPadTop = layout.WindowPadding.y;
         float contentPadBottom = fixedFooter ? 6.0f * scale : layout.WindowPadding.y;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(MEDECOMP_IOS)
         int insetLeft = 0, insetTop = 0, insetRight = 0, insetBottom = 0;
+#ifdef MEDECOMP_IOS
+        port::platform::iosWindowInsets(window, &insetLeft, &insetTop, &insetRight, &insetBottom);
+#else
         port::platform::androidWindowInsets(&insetLeft, &insetTop, &insetRight, &insetBottom);
+#endif
         const float edge = 20.0f * mobileDensity;
         contentPadX = std::max(layout.WindowPadding.x, float(std::max(insetLeft, insetRight)) + edge);
         contentPadTop = std::max(layout.WindowPadding.y, float(insetTop) + edge);

@@ -387,6 +387,11 @@ const std::string& dataDir() {
 #ifdef _WIN32
         else if (appdata && *appdata) d = std::string(appdata) + "/mirrors-edge";
 #endif
+#ifdef MEDECOMP_IOS
+        // An app can write only inside Documents, Library and tmp of its container. Here and not only in
+        // iosStartup(): the folder is first asked for before main() runs.
+        else if (home && *home) d = std::string(home) + "/Documents";
+#endif
         else if (xdg && *xdg == '/') d = std::string(xdg) + "/mirrors-edge";
         else if (home && *home) d = std::string(home) + "/.local/share/mirrors-edge";
         else d = "mirrors-edge";
