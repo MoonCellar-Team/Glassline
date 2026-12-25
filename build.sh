@@ -3,7 +3,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 
 usage() {
-	echo "./build.sh [--check] [linux|windows|windows-check|android|mac|web|all] [номер] — например: ./build.sh windows или ./build.sh all 1.0" >&2
+	echo "./build.sh [--check] [linux|windows|windows-check|android|mac|ios|web|all] [номер] — например: ./build.sh windows или ./build.sh all 1.0" >&2
 	exit 1
 }
 
@@ -12,7 +12,7 @@ if [ "${1:-}" = --check ]; then CHECK_ONLY=1; shift; fi
 [ "$#" -le 2 ] || usage
 TARGET=${1:-linux}
 NUMBER=${2:-}
-case "$TARGET" in linux | windows | windows-check | android | mac | web | all) ;; *) usage ;; esac
+case "$TARGET" in linux | windows | windows-check | android | mac | ios | web | all) ;; *) usage ;; esac
 [ -z "$NUMBER" ] || [[ "$NUMBER" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "номер — буквы, цифры, «.», «_», «-»: $NUMBER" >&2; exit 1; }
 LABEL=${NUMBER:-dev}
 SUFFIX=${NUMBER:+-$NUMBER}
@@ -91,8 +91,17 @@ android() {
 	echo "-> $OUT/$FILE-android$SUFFIX.apk"
 }
 
+ios() {
+	ios/build.sh $NUMBER
+}
+
 mac() {
 	local arch dir
+	# На самом Mac — своя сборка с Homebrew (mac/build.sh); ниже — кросс-сборка с Linux через osxcross
+	if [ "$(uname)" = Darwin ]; then
+		mac/build.sh $NUMBER
+		return
+	fi
 	for arch in arm64 x86_64; do
 		dir=$OUT/mac-$arch-build
 		echo "== macOS $arch ($LABEL)"
@@ -138,6 +147,7 @@ check_tools() {
 	windows|windows-check) tools=(python3 cmake make git pkg-config clang clang++) ;;
 	android) tools=(python3 cmake make git pkg-config cc c++ perl uvx) ;;
 	mac) tools=(python3 cmake make git pkg-config openssl) ;;
+	ios) tools=(python3 cmake make git pkg-config meson ninja gperf xcrun) ;;
 	web) tools=(python3 cmake make git pkg-config c++ emcc em++ emar emranlib emmake emconfigure meson ninja zip) ;;
 	esac
 	if [ "$target" = windows-check ]; then tools+=(wine wineboot wineserver gamescope); fi

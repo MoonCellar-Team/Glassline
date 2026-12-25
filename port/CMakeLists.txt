@@ -198,6 +198,9 @@ if(IOS)
     if(MEDECOMP_GNS_IOS_LIB)
         list(APPEND _ios_embed COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MEDECOMP_GNS_IOS_LIB}
              $<TARGET_BUNDLE_DIR:medecomp>/Frameworks/libGameNetworkingSockets.dylib)
+        get_filename_component(_gns_prefix ${MEDECOMP_GNS_IOS_LIB}/../../.. ABSOLUTE)
+        list(APPEND _ios_embed COMMAND ${CMAKE_COMMAND} -E copy_directory ${_gns_prefix}/licenses
+             $<TARGET_BUNDLE_DIR:medecomp>/licenses/GameNetworkingSockets)
         add_dependencies(medecomp medecomp_gns)
     endif()
     add_custom_command(TARGET medecomp POST_BUILD ${_ios_embed} VERBATIM)

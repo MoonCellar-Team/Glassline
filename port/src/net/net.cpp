@@ -155,7 +155,9 @@ bool load() {
 #elif defined(MEDECOMP_IOS)
     std::string path = exeDir() + "/Frameworks/libGameNetworkingSockets.dylib";
 #elif defined(__APPLE__)
-    std::string path = exeDir() + "/lib/libGameNetworkingSockets.dylib";
+    // Glassline.app keeps its libraries in Contents/Frameworks; a plain build folder keeps this one in lib
+    std::string path = exeDir() + "/../Frameworks/libGameNetworkingSockets.dylib";
+    if (access(path.c_str(), R_OK) != 0) path = exeDir() + "/lib/libGameNetworkingSockets.dylib";
 #else
     std::string path = exeDir() + "/lib/libGameNetworkingSockets.so";
 #endif

@@ -105,9 +105,10 @@ bool load() {
     if (s_tried) return s_ok;
     s_tried = true;
     // macOS: the system libcurl has no WebSocket (ws/wss), which the multiplayer room server needs, so
-    // Homebrew's and MacPorts' are tried before it.
+    // the one in Glassline.app, then Homebrew's and MacPorts', are tried before it.
     const char* names[] = {getenv("MEDECOMP_CURL"), "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so",
 #if defined(__APPLE__) && !defined(MEDECOMP_IOS)
+                           "@executable_path/../Frameworks/libcurl.4.dylib",
                            "/opt/homebrew/opt/curl/lib/libcurl.4.dylib", "/usr/local/opt/curl/lib/libcurl.4.dylib",
                            "/opt/local/lib/libcurl.4.dylib",
 #endif
