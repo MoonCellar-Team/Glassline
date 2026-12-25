@@ -172,7 +172,12 @@ if(IOS)
     # Shared libraries go into the app: SDL2 (it needs the real Objective-C runtime, the port has its own
     # objc_msgSend for the game code) and OpenAL (the port wraps al* and calls the real ones with RTLD_NEXT).
     set(_ios_embed COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_BUNDLE_DIR:medecomp>/Frameworks)
-    foreach(_lib sdl2:libSDL2-2.0.0.dylib openal:libopenal.1.dylib)
+    set(_ios_libs sdl2:libSDL2-2.0.0.dylib openal:libopenal.1.dylib)
+    if(PKG_ffmpeg_FOUND)
+        list(APPEND _ios_libs libavformat:libavformat.63.dylib libavcodec:libavcodec.63.dylib
+             libswresample:libswresample.7.dylib libavutil:libavutil.61.dylib)
+    endif()
+    foreach(_lib ${_ios_libs})
         string(REGEX REPLACE ":.*" "" _pkg ${_lib})
         string(REGEX REPLACE ".*:" "" _file ${_lib})
         pkg_get_variable(_dir ${_pkg} libdir)

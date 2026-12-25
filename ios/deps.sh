@@ -181,6 +181,28 @@ lib_openal() {
 	licenses "$SRC/openal-soft-1.24.1" openal
 }
 
+# Same decoders as port/src/audio/ffmpeg.cmake. Shared, like on the other platforms (LGPL).
+lib_ffmpeg() {
+	fetch https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
+	local b=$A/deps-build/$TARGET/ffmpeg arch=$ARCH enable=() d
+	[ "$arch" = arm64 ] && arch=aarch64
+	for d in caf mov mp3 ogg flac wav aac asf ape wv matroska aiff; do enable+=(--enable-demuxer=$d); done
+	for d in aac aac_latm alac mp3float mp3 mp2float flac vorbis opus wmav1 wmav2 wmapro ape wavpack \
+		pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_u8 adpcm_ima_qt adpcm_ima_wav; do
+		enable+=(--enable-decoder=$d)
+	done
+	for d in aac mpegaudio flac vorbis opus; do enable+=(--enable-parser=$d); done
+	rm -rf "$b" && mkdir -p "$b"
+	(cd "$b" && "$SRC/ffmpeg-9.0.3/configure" --prefix="$P" --libdir="$P/lib" --enable-cross-compile --target-os=darwin \
+		--arch=$arch --cc="$CLANG" --cxx="$CLANGXX" --extra-cflags="-arch $ARCH -isysroot $SDKROOT $MINFLAG" \
+		--extra-ldflags="-arch $ARCH -isysroot $SDKROOT $MINFLAG" --install-name-dir=@rpath --pkg-config=false \
+		--enable-pic --disable-asm --enable-shared --disable-static --disable-programs --disable-doc --disable-debug \
+		--disable-autodetect --disable-everything --disable-network --disable-avdevice --disable-avfilter \
+		--disable-swscale --enable-protocol=file --enable-swresample "${enable[@]}" \
+		&& make -j"$JOBS" && make install)
+	licenses "$SRC/ffmpeg-9.0.3" ffmpeg
+}
+
 build_target() {
 	TARGET=$1
 	case $TARGET in
@@ -201,7 +223,7 @@ build_target() {
 	export PKG_CONFIG_LIBDIR=$P/lib/pkgconfig:$P/share/pkgconfig
 	unset PKG_CONFIG_PATH
 	cross_file
-	for lib in gles zlib libpng freetype expat fontconfig pixman cairo sdl2 openal; do step $lib; done
+	for lib in gles zlib libpng freetype expat fontconfig pixman cairo sdl2 openal ffmpeg; do step $lib; done
 }
 
 for target in "${@:-simulator-x86_64}"; do build_target "$target"; done
