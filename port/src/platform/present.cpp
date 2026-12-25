@@ -1,7 +1,10 @@
 #include <SDL.h>
-#include <SDL_syswm.h>
 #ifdef __APPLE__
 #include <dlfcn.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <SDL_syswm.h>
+#endif
 #endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_asm.h>
@@ -958,6 +961,18 @@ bool createWindow(const char* title) {
             SDL_GetWindowSize(s_window, &aw, &ah);
         }
 #ifdef __ANDROID__
+        if (aw < ah) std::swap(aw, ah);
+#endif
+#ifdef MEDECOMP_IOS
+        // UIKit gives sizes in points (a third of the pixels on a 3x phone): size the frame for the pixels
+        // SDL really draws to. Not in the Simulator, which draws on the CPU.
+#if !TARGET_OS_SIMULATOR
+        if (!forced) {
+            int pw = 0, ph = 0;
+            SDL_GL_GetDrawableSize(s_window, &pw, &ph);
+            if (pw > 0 && ph > 0) aw = pw, ah = ph;
+        }
+#endif
         if (aw < ah) std::swap(aw, ah);
 #endif
     }
