@@ -201,12 +201,37 @@ Glassline запускает игру для iPad на Linux, Windows, Steam Dec
 
 </details>
 
+<details>
+<summary><b>macOS</b></summary>
+
+- Нативное приложение для Mac на Apple Silicon и Intel: `Glassline.app` в образе `.dmg` со всеми
+  библиотеками внутри. OpenGL ES работает поверх Metal через ANGLE.
+- Тот же лаунчер, что на Linux и Windows, с системным выбором файлов macOS, клавиатурой и геймпадами,
+  мультиплеером, аккаунтами MoonCellar и генерацией HD-текстур.
+
+</details>
+
+<details>
+<summary><b>iPhone и iPad</b></summary>
+
+- Нативное приложение, всегда в альбомной ориентации, в полном разрешении экрана и до 120 Гц.
+- Сенсорное управление и наклон как в оригинале, с родными подсказками касаний; звук и музыка,
+  аккаунты MoonCellar с облачной синхронизацией, таблицы лидеров и мультиплеер с игроками на других платформах.
+- Файл `.ipa` не подписан: для установки его нужно подписать своим Apple ID (см. «Как играть»).
+
+</details>
+
 ## Известные ограничения
 
 - Нужна версия Mirror's Edge **для iPad**, 1.1.48 или новее (проверены 1.1.48 и 1.1.52). Версия для
   iPhone не подходит: в ней нет мультиплеера, а экран размечен под телефон.
-- Нативного выпуска для macOS пока нет; на Mac доступна браузерная версия. Сам лаунчер обновляет только AppImage и zip для Windows;
-  папку из `.tar.gz` и APK для Android обновлять самому (лаунчер даёт ссылку на выпуск).
+- Сборки для macOS и iOS не подписаны сертификатом разработчика Apple. При первом запуске macOS попросит
+  подтверждение (Системные настройки → Конфиденциальность и безопасность → Всё равно открыть); файл `.ipa`
+  для iOS нужно подписать своим Apple ID перед установкой (бесплатная подпись действует 7 дней).
+- Образ `.dmg` требует ту же или более новую версию macOS, на которой был собран (macOS 15 для релизных сборок),
+  и выпускается отдельно под каждый процессор.
+- Сам лаунчер обновляет только AppImage и zip для Windows; папку из `.tar.gz`, `.dmg` для macOS, `.ipa` для iOS
+  и APK для Android обновлять вручную (лаунчер даёт ссылку на выпуск).
 - Улучшенной графике и эффектам нужен OpenGL ES 3.0; на старых драйверах они выключаются. HD-текстурам
   нужны видеокарта с Vulkan и до 3 ГБ на диске, это полчаса и больше и только на PC.
 - Онлайн работает через серверы MoonCellar.
@@ -232,6 +257,12 @@ Glassline запускает игру для iPad на Linux, Windows, Steam Dec
    - Windows: `glassline-windows-x64-<версия>.zip` — распаковать и запустить `Glassline.exe`.
      Windows 10 или 11, 64 бита.
    - Android: `glassline-android-<версия>.apk` — Android 9 и новее, ARM.
+   - macOS: `glassline-macos-arm64-<версия>.dmg` (Apple Silicon) или `glassline-macos-x86_64-<версия>.dmg`
+     (Intel) — открыть образ и перетащить Glassline в «Программы». Нужна macOS 15 или новее. Первый запуск
+     блокируется: разрешите его в «Системные настройки → Конфиденциальность и безопасность → Всё равно открыть».
+   - iPhone и iPad: `glassline-ios-<версия>.ipa` — iOS 15 и новее. Установите через инструмент с подписью
+     своим Apple ID (AltStore, Sideloadly или Xcode), затем скопируйте ваш `.ipa` с игрой в папку Glassline
+     в приложении «Файлы».
    - Steam Deck: в режиме рабочего стола добавить AppImage в Steam через «Добавить стороннюю игру…»,
      дальше — запуск из игрового режима.
 3. **Запуск.** На вкладке **«Игра»** лаунчера выберите свой `.ipa` кнопкой **«Обзор…»**. На PC также
@@ -257,7 +288,8 @@ Glassline запускает игру для iPad на Linux, Windows, Steam Dec
 5. **Ваши данные** — настройки, сохранения, скины, уровни, журналы:
    - Linux: `~/.local/share/mirrors-edge` (или `$XDG_DATA_HOME/mirrors-edge`);
    - Windows: `%APPDATA%\mirrors-edge`;
-   - Android: собственная папка приложения;
+   - macOS: `~/.local/share/mirrors-edge`;
+   - Android и iOS: собственная папка приложения (на iOS — папка Glassline в приложении «Файлы»);
    - Браузер: хранилище сайта в профиле браузера; для облачной синхронизации войдите в аккаунт.
 
    Журнал последнего запуска — `medecomp.log` в этой папке (на Linux и прошлого — `medecomp.prev.log`;
@@ -286,6 +318,8 @@ Glassline запускает игру для iPad на Linux, Windows, Steam Dec
 ./build.sh windows    # build/release/: zip для Windows — кросс-сборка, нужны clang, CMake, Python 3
 ./build.sh android    # build/release/: APK — сам скачает JDK, Android SDK, NDK и Gradle
 ./build.sh web        # build/release/web и zip: версия для браузера — нужны emsdk, meson, ninja
+./build.sh mac        # build/release/: .dmg для macOS — на Mac, нужны инструменты Xcode и Homebrew
+./build.sh ios        # build/release/: неподписанный .ipa для iOS — на Mac, нужен Xcode
 ./build.sh all 1.0    # все три, с номером версии в именах
 ./run.sh              # запуск сборки для Linux (./run.sh windows — под wine)
 ./run.sh android-emulator  # эмулятор, установка совместимого APK и запуск Glassline
@@ -313,6 +347,28 @@ SDK и образы автоматически не скачиваются. По
 `Cross-Origin-Opener-Policy` и `Cross-Origin-Embedder-Policy`, этот сервер их ставит) и http://localhost:8090/.
 Выбранная копия игры остаётся в хранилище браузера. Подойдёт свежий Chrome, Edge, Firefox или Safari 17 и новее;
 у браузеров на WebKitGTK (GNOME Web) нет потоков WebAssembly, OPFS и WebGL в воркерах — страница об этом скажет.
+
+Сборки для macOS и iOS делаются на Mac. Для macOS установите инструменты командной строки Xcode и
+библиотеки, затем соберите — `.dmg` подойдёт для процессора этого Mac и его версии macOS или новее:
+
+```sh
+brew install cmake pkg-config sdl2 openal-soft cairo freetype fontconfig curl qrencode
+./build.sh mac        # Glassline.app в build/mac, образ .dmg в build/release
+```
+
+`mac/build.sh` скачивает ANGLE (OpenGL ES поверх Metal) из закреплённого архива MacPorts, а `mac/bundle.py`
+копирует библиотеки в `Glassline.app` и подписывает приложение ad hoc. Для iOS нужен Xcode; `ios/deps.sh`
+собирает библиотеки (SDL2, OpenAL Soft, FFmpeg, curl, cairo и остальные) из закреплённых исходников:
+
+```sh
+brew install cmake pkg-config meson ninja gperf
+./build.sh ios                         # неподписанный .ipa в build/release
+ios/build.sh simulator-arm64           # или simulator-x86_64: build/ios-<target>/medecomp.app
+```
+
+Путь к папке библиотек не должен содержать пробелов: задайте `MEDECOMP_IOS_DIR`, если в пути к проекту они есть.
+Для запуска на своём iPhone подпишите `medecomp.app` сертификатом разработчика (Xcode выдаёт его и для
+бесплатного Apple ID) и установите командой `xcrun devicectl device install app`.
 
 Для разработки — сборка на библиотеках системы (имена пакетов Debian и Ubuntu — в
 `port/src/*/apt.txt`, плюс clang, CMake и Python 3):

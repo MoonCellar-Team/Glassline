@@ -268,7 +268,7 @@ int run() {
     View& v = view();
     v.glesMajor = 2;
     v.glesMinor = 0;
-    m3g::g_usingGLES20 = true;
+    m3g::g_usingGLES20 = !port::platform::originalGraphics();
     v.gl = reinterpret_cast<midp::GLES*>(midp::GLES::InstanceCachedGLES20());
     midp::OpenGLESManager::setGLES(v.gl);
     v.gl->glBindFramebuffer(GL_FRAMEBUFFER, framebuffer());
@@ -363,7 +363,7 @@ void crashHandlers() {
 }
 #endif
 
-#if defined(_WIN32) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(_WIN32) || defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(__APPLE__)
 void systemLanguage() {
     for (const char* var : {"MEDECOMP_LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"})
         if (const char* v = getenv(var); v && *v) return;
@@ -383,10 +383,21 @@ void systemLanguage() {
 }
 #endif
 
+#ifdef MEDECOMP_IOS
+static int portMain(int argc, char** argv);
+int main(int argc, char** argv) { exit(portMain(argc, argv)); }
+static int portMain(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
 #if defined(__ANDROID__)
     port::platform::androidStartup();
     systemLanguage();
+#elif defined(MEDECOMP_IOS)
+    port::platform::iosStartup();
+    systemLanguage();
+    logToFile();
+    crashHandlers();
 #elif defined(_WIN32)
     port::platform::windowsStartup();
     systemLanguage();
@@ -397,6 +408,9 @@ int main(int argc, char** argv) {
     logToFile();
     crashHandlers();
     bundledFonts();
+#ifdef __APPLE__
+    systemLanguage();
+#endif
 #endif
     port::platform::applyVideoDriver(false);
     if (port::platform::headlessRun() && !getenv("MEDECOMP_VIDEO")) {

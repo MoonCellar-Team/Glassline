@@ -6,7 +6,7 @@
 
 struct SDL_Window;
 
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(MEDECOMP_IOS)
 #define MEDECOMP_ONE_PROCESS 1
 #endif
 
@@ -72,6 +72,11 @@ void setResolutionSetting(int width, int height);
 int displayRefreshRate(int display);
 std::vector<int> frameRateChoices(int display);
 int frameTimerRate();
+bool frameTimerPrecise();
+#ifdef _WIN32
+bool beginHighResTimer();
+void endHighResTimer();
+#endif
 unsigned long presentCount();
 enum class Upscale { Fsr = 0, Linear = 1, Nearest = 2, Temporal = 3 };
 Upscale upscaleSetting();
@@ -139,6 +144,13 @@ SDL_Window* webTakeLauncherWindow();
 void webGameStep(std::function<bool()> step);
 void webGameFrame();
 #endif
+#ifdef MEDECOMP_IOS
+void iosStartup();
+std::string iosDocuments();
+std::string iosFindGame();
+void iosOpenUrl(const std::string& url);
+void iosWindowInsets(SDL_Window* window, int* left, int* top, int* right, int* bottom);
+#endif
 #ifdef __ANDROID__
 void androidStartup();
 int androidDisplayRotation();
@@ -149,6 +161,7 @@ std::string androidPickFolder();
 std::string androidSyncTextures(const std::string& treeUri, const std::string& dir);
 void androidRestart();
 std::string androidSaveToDownloads(const std::string& path, const std::string& name, const char* mime);
+void androidSetFrameRate(float fps);
 #endif
 #ifdef MEDECOMP_ONE_PROCESS
 bool takeEditorRequest(std::string* id);

@@ -15,6 +15,10 @@
 #include <string.h>
 
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#define MEDECOMP_IOS 1
+#endif
 #include <machine/endian.h>
 #else
 #include <endian.h>

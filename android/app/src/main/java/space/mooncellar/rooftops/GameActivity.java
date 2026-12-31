@@ -15,6 +15,7 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
@@ -112,6 +113,9 @@ public class GameActivity extends SDLActivity {
 
     private static volatile boolean sTurned;
 
+    private static volatile float sFrameRate;
+    private static volatile SurfaceHolder sSurfaceHolder;
+
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
         setRequestedOrientation(sTurned ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -124,15 +128,45 @@ public class GameActivity extends SDLActivity {
             @Override
             public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
                 checkLetterbox(width, height);
+                sSurfaceHolder = holder;
                 super.surfaceChanged(holder, format, width, height);
+                applyFrameRate(holder.getSurface());
             }
 
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
+                sSurfaceHolder = null;
                 nativeSurfaceDestroying();
                 super.surfaceDestroyed(holder);
             }
         };
+    }
+
+    public static void setFrameRate(float fps) {
+        sFrameRate = fps > 0 ? fps : 0f;
+        SDLActivity activity = mSingleton;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            SurfaceHolder holder = sSurfaceHolder;
+            if (holder != null) applyFrameRate(holder.getSurface());
+        });
+    }
+
+    private static void applyFrameRate(Surface surface) {
+        if (surface == null || !surface.isValid()) return;
+        float fps = sFrameRate;
+        if (Build.VERSION.SDK_INT >= 31) {
+            surface.setFrameRate(
+                    fps,
+                    fps > 0 ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                            : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            surface.setFrameRate(
+                    fps,
+                    fps > 0 ? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                            : Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        }
     }
 
     private static native void nativeSurfaceDestroying();

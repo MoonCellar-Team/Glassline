@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <psapi.h>
+#include <mmsystem.h>
 
 #include <string.h>
 
@@ -222,6 +223,9 @@ bool nativeShaderCompiler() {
     }
     return compilerBeside() && nativeRule();
 }
+
+bool beginHighResTimer() { return timeBeginPeriod(1) == TIMERR_NOERROR; }
+void endHighResTimer() { timeEndPeriod(1); }
 
 }
 }

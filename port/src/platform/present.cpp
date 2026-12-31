@@ -1,4 +1,11 @@
 #include <SDL.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <SDL_syswm.h>
+#endif
+#endif
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_asm.h>
 #include <emscripten/html5.h>
@@ -17,6 +24,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -50,6 +58,9 @@ EMSCRIPTEN_WEBGL_CONTEXT_HANDLE s_webgl;
 void* glProcAddress(const char* name) {
 #ifdef __EMSCRIPTEN__
     return emscripten_webgl_get_proc_address(name);
+#elif defined(MEDECOMP_IOS)
+    static void* gles = dlopen("/System/Library/Frameworks/OpenGLES.framework/OpenGLES", RTLD_LAZY | RTLD_LOCAL);
+    return gles ? dlsym(gles, name) : nullptr;
 #else
     return SDL_GL_GetProcAddress(name);
 #endif
@@ -326,8 +337,18 @@ bool createFramebuffer() {
 GLuint s_turnFbo, s_turnTex;
 int s_turnW, s_turnH;
 
+GLuint screenFbo() {
+#ifdef MEDECOMP_IOS
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (s_window && SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT)
+        return info.info.uikit.framebuffer;
+#endif
+    return 0;
+}
+
 GLuint outputTarget(int quarter, int* w, int* h) {
-    if (!quarter) return 0;
+    if (!quarter) return screenFbo();
     std::swap(*w, *h);
     if (!s_turnFbo || s_turnW != *w || s_turnH != *h) {
         if (!s_turnTex) gl.GenTextures(1, &s_turnTex);
@@ -350,7 +371,7 @@ void outputTurned(int quarter, int pw, int ph) {
     static const GLfloat pos[] = {-1, 1, 1, 1, -1, -1, 1, -1};
     static const GLfloat cw[] = {0, 0, 0, 1, 1, 0, 1, 1};
     static const GLfloat ccw[] = {1, 1, 1, 0, 0, 1, 0, 0};
-    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, screenFbo());
     gl.Viewport(0, 0, pw, ph);
     gl.UseProgram(s_program);
     gl.Uniform1i(s_uniTex, 0);
@@ -498,6 +519,7 @@ void setWindowModeSetting(WindowMode mode) {
 
 namespace {
 std::atomic<int> s_timerRate(60);
+std::atomic<bool> s_timerPrecise(false);
 std::atomic<unsigned long> s_presents(0);
 }
 
@@ -620,6 +642,7 @@ std::vector<int> frameRateChoices(int display) {
 }
 
 int frameTimerRate() { return s_timerRate.load(); }
+bool frameTimerPrecise() { return s_timerPrecise.load(); }
 
 Upscale upscaleSetting() {
     std::string v = settings::get("upscale", "fsr");
@@ -721,17 +744,48 @@ float displayScale(SDL_Window* window, int drawableWidth) {
     return dpi / 96.0f > 4.0f ? 4.0f : dpi / 96.0f;
 }
 
+#if defined(__APPLE__) && !defined(MEDECOMP_IOS)
+void* s_cglContext = nullptr;
+void* cglCurrent() {
+    static void* (*get)() = reinterpret_cast<void* (*)()>(dlsym(RTLD_DEFAULT, "CGLGetCurrentContext"));
+    return get ? get() : nullptr;
+}
+void cglRestore() {
+    static int (*set)(void*) = reinterpret_cast<int (*)(void*)>(dlsym(RTLD_DEFAULT, "CGLSetCurrentContext"));
+    if (!s_cglContext || !set || cglCurrent()) return;
+    static bool said = false;
+    if (!said) fprintf(stderr, "medecomp: ANGLE (OpenGL): контекст CGL не текущий в этом потоке — ставим сами\n");
+    said = true;
+    set(s_cglContext);
+}
+#endif
+
 bool makeCurrent(bool on) {
 #ifdef __EMSCRIPTEN__
     port::gfx::t_glCurrent = on;
     return emscripten_webgl_make_context_current(on ? s_webgl : 0) == EMSCRIPTEN_RESULT_SUCCESS;
 #else
-    return SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+    bool ok = SDL_GL_MakeCurrent(s_window, on ? s_context : nullptr) == 0;
+#if defined(__APPLE__) && !defined(MEDECOMP_IOS)
+    if (ok && on) cglRestore();
+#endif
+    return ok;
 #endif
 }
 
 void swapWindow() {
-#ifndef __EMSCRIPTEN__
+#ifdef MEDECOMP_IOS
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    GLint bound = 0;
+    const bool view = SDL_GetWindowWMInfo(s_window, &info) && info.subsystem == SDL_SYSWM_UIKIT;
+    if (view) {
+        gl.GetIntegerv(GL_RENDERBUFFER_BINDING, &bound);
+        gl.BindRenderbuffer(GL_RENDERBUFFER, info.info.uikit.colorbuffer);
+    }
+    SDL_GL_SwapWindow(s_window);
+    if (view) gl.BindRenderbuffer(GL_RENDERBUFFER, GLuint(bound));
+#elif !defined(__EMSCRIPTEN__)
     SDL_GL_SwapWindow(s_window);
 #endif
 }
@@ -881,6 +935,10 @@ bool createWindow(const char* title) {
     }
 #endif
     if (!s_context) return false;
+#if defined(__APPLE__) && !defined(MEDECOMP_IOS)
+    s_cglContext = cglCurrent();
+    fprintf(stderr, "medecomp: контекст CGL под ANGLE: %p\n", s_cglContext);
+#endif
     s_owner = std::this_thread::get_id();
     s_mainThread = s_owner;
 #ifdef __ANDROID__
@@ -904,6 +962,16 @@ bool createWindow(const char* title) {
             SDL_GetWindowSize(s_window, &aw, &ah);
         }
 #ifdef __ANDROID__
+        if (aw < ah) std::swap(aw, ah);
+#endif
+#ifdef MEDECOMP_IOS
+#if !TARGET_OS_SIMULATOR
+        if (!forced) {
+            int pw = 0, ph = 0;
+            SDL_GL_GetDrawableSize(s_window, &pw, &ph);
+            if (pw > 0 && ph > 0) aw = pw, ah = ph;
+        }
+#endif
         if (aw < ah) std::swap(aw, ah);
 #endif
     }
@@ -936,19 +1004,43 @@ bool createWindow(const char* title) {
                       : displayRefreshRate(display < 0 ? 0 : display);
     bool vsync = fps == kFrameRateDisplay || (fps != kFrameRateUnlimited && vsyncSetting());
     s_timerRate = fps == kFrameRateUnlimited ? 1000 : fps > 0 ? fps : refresh * 3 / 2;
+    s_timerPrecise = (fps > 0 && fps < 200);
+    int interval = vsync ? 1 : 0;
 #ifdef __EMSCRIPTEN__
     vsync = true;
+    interval = 1;
     s_timerRate = 0;
+    s_timerPrecise = false;
 #else
-    if (SDL_GL_SetSwapInterval(vsync ? 1 : 0) != 0)
+#ifdef __ANDROID__
+    androidSetFrameRate(fps > 0 ? float(fps) : 0.0f);
+#elif !defined(MEDECOMP_IOS)
+    if (vsync && fps > 0 && refresh > fps) {
+        int ratio = (refresh + fps / 2) / fps;
+        if (ratio >= 2 && ratio <= 4 && std::abs(refresh - fps * ratio) <= ratio) interval = ratio;
+    }
+#endif
+    if (interval > 1) {
+        if (SDL_GL_SetSwapInterval(interval) != 0 || SDL_GL_GetSwapInterval() != interval) {
+            interval = 1;
+            if (SDL_GL_SetSwapInterval(1) != 0)
+                fprintf(stderr, "medecomp: вертикальная синхронизация: %s\n", SDL_GetError());
+        }
+    } else if (SDL_GL_SetSwapInterval(interval) != 0) {
         fprintf(stderr, "medecomp: вертикальная синхронизация: %s\n", SDL_GetError());
+    }
 #endif
     s_upscale = int(upscale);
     s_sharp = exp2f(-2.0f * (1.0f - sharpnessSetting()));
-    fprintf(stderr, "medecomp: частота кадров: %s, экран %d Гц, вертикальная синхронизация %s, таймер %d\n",
+    fprintf(stderr, "medecomp: частота кадров: %s, экран %d Гц, вертикальная синхронизация %s%s, таймер %d\n",
             fps == kFrameRateDisplay ? "как у экрана" : fps == kFrameRateUnlimited ? "без ограничения" : std::to_string(fps).c_str(),
-            refresh, vsync ? "вкл." : "выкл.", s_timerRate.load());
+            refresh, vsync ? "вкл." : "выкл.",
+            interval > 1 ? (" (интервал " + std::to_string(interval) + ")").c_str() : "", s_timerRate.load());
     if (!loadGL()) return false;
+#ifdef MEDECOMP_IOS
+    if (const char* renderer = reinterpret_cast<const char*>(gl.GetString(GL_RENDERER)))
+        if (strstr(renderer, "Software") && Upscale(s_upscale.load()) != Upscale::Nearest) s_upscale = int(Upscale::Linear);
+#endif
 #ifdef __EMSCRIPTEN__
     GLint attribs = 0;
     gl.GetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attribs);
@@ -1363,6 +1455,10 @@ void stopTextInput() { SDL_StopTextInput(); }
 void openURL(const char* url) {
 #ifdef __EMSCRIPTEN__
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank"); }, url);
+    return;
+#endif
+#ifdef MEDECOMP_IOS
+    iosOpenUrl(url);
     return;
 #endif
     if (SDL_OpenURL(url) != 0) fprintf(stderr, "medecomp: не открыть %s: %s\n", url, SDL_GetError());

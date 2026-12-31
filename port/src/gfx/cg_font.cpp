@@ -44,7 +44,7 @@ struct CairoHolder {
 }
 
 std::recursive_mutex& textMutex() {
-    static std::recursive_mutex m;
+    static std::recursive_mutex& m = *new std::recursive_mutex;
     return m;
 }
 

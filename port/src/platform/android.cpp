@@ -346,6 +346,18 @@ void androidRestart() {
     env->DeleteLocalRef(activity);
 }
 
+void androidSetFrameRate(float fps) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID set = env->GetStaticMethodID(cls, "setFrameRate", "(F)V");
+    if (set) env->CallStaticVoidMethod(cls, set, jfloat(fps));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+}
+
 void appRestart() { androidRestart(); }
 
 void androidStartup() {

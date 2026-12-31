@@ -24,7 +24,13 @@ if (typeof window === "undefined") {
 if (typeof window !== "undefined") {
   const intervals = [];
   let previous = 0;
+  let running = false;
   const sample = (now) => {
+    if (Module["medecompInLauncher"] === false) {
+      running = false;
+      previous = 0;
+      return;
+    }
     if (previous) {
       const ms = now - previous;
       if (ms > 100) intervals.length = 0;  // вкладку скрывали или сменили монитор — старые кадры не в счёт
@@ -36,11 +42,24 @@ if (typeof window !== "undefined") {
     previous = now;
     requestAnimationFrame(sample);
   };
-  requestAnimationFrame(sample);
+  const start = () => {
+    if (running || Module["medecompInLauncher"] === false) return;
+    running = true;
+    previous = 0;
+    requestAnimationFrame(sample);
+  };
+  start();
   Module["medecompDisplayHz"] = () => {
+    start();
     if (intervals.length < 2) return 0;
     const sorted = intervals.slice().sort((a, b) => a - b);
-    const ms = sorted[sorted.length >> 1];
+    // Среднее вокруг медианы (±25%): отсекает выбросы и усредняет 1 мс квантование Safari/Firefox
+    const med = sorted[sorted.length >> 1];
+    let sum = 0, count = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i] >= med * 0.75 && sorted[i] <= med * 1.25) { sum += sorted[i]; count++; }
+    }
+    const ms = count > 0 ? sum / count : med;
     const hz = Math.round(1000 / ms);
     return hz >= 20 && hz <= 500 ? hz : 0;
   };

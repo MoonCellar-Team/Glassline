@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <thread>
 
@@ -39,6 +41,7 @@ using Clock = std::chrono::steady_clock;
 
 struct Loop {
     Clock::time_point last, logStart;
+    Clock::duration spinMargin = std::chrono::microseconds(1000);
     double carry = 0;
     int frames = 0;
     long long gameMs = 0;
@@ -53,16 +56,53 @@ struct Loop {
     }
 };
 
+inline void cpuRelax() {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield" ::: "memory");
+#endif
+}
+
+void sleepUntilPrecise(Clock::time_point due, Clock::duration& spinMargin) {
+    using namespace std::chrono;
+    constexpr auto kMinMargin = microseconds(200);
+    constexpr auto kMaxMargin = microseconds(2500);
+    Clock::time_point now = Clock::now();
+    if (now >= due) return;
+    if (due - now > spinMargin) {
+        Clock::time_point wakeTarget = due - spinMargin;
+        std::this_thread::sleep_until(wakeTarget);
+        Clock::time_point woke = Clock::now();
+        auto overshoot =
+            woke > wakeTarget ? duration_cast<Clock::duration>(woke - wakeTarget) : Clock::duration::zero();
+        if (overshoot + microseconds(100) > spinMargin) {
+            spinMargin = std::min<Clock::duration>(kMaxMargin, overshoot + microseconds(250));
+        } else {
+            auto target = std::max<Clock::duration>(kMinMargin, overshoot + microseconds(200));
+            spinMargin = (spinMargin * 15 + target) / 16;
+        }
+    }
+    while (Clock::now() < due) cpuRelax();
+}
+
 void frame(AppEngineThread* t, Loop& l, bool pace) {
     AppEngine* engine = t->m_engine;
     Clock::time_point now = Clock::now();
     int rate = l.capture ? 60 : port::platform::frameTimerRate();
     if (pace && rate > 0) {
-        Clock::time_point due = l.last + std::chrono::duration_cast<Clock::duration>(
-                                             std::chrono::duration<double>(1.0 / rate));
+        const auto period = std::chrono::duration_cast<Clock::duration>(
+            std::chrono::nanoseconds(std::llround(1e9 / rate)));
+        Clock::time_point due = l.last + period;
         if (now < due) {
-            std::this_thread::sleep_until(due);
-            now = due;
+            if (!l.capture && port::platform::frameTimerPrecise()) {
+                sleepUntilPrecise(due, l.spinMargin);
+                Clock::time_point woke = Clock::now();
+                now = (woke - due < period / 2) ? due : woke;
+            } else {
+                std::this_thread::sleep_until(due);
+                now = Clock::now();
+            }
         }
     }
     if (port::platform::inBackground()) {
@@ -136,6 +176,12 @@ void AppEngineThread::run() {
         return false;
     });
 #else
+#ifdef _WIN32
+    struct HighResTimer {
+        bool ok = port::platform::beginHighResTimer();
+        ~HighResTimer() { if (ok) port::platform::endHighResTimer(); }
+    } highResTimer;
+#endif
     Loop loop;
     while (m_engine->m_running) frame(this, loop, true);
     midp::DECREF(this);

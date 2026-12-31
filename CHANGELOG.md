@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7 — 2026-12-31
+
+- **macOS:** native `.dmg` builds for Apple Silicon and Intel Macs (macOS 15 or newer), running OpenGL ES over Metal with the desktop launcher, file picker, gamepads, multiplayer, MoonCellar accounts and HD texture generation (contributed by [@prasys](https://github.com/prasys) in [#27](https://github.com/MoonCellar-Team/Glassline/pull/27)).
+- **iPhone and iPad:** native unsigned `.ipa` build (iOS 15 or newer, signed with your own Apple ID via AltStore, Sideloadly or Xcode) with full-resolution rendering up to 120 Hz, touch and tilt controls, MoonCellar accounts, cloud sync and cross-platform multiplayer (contributed by [@prasys](https://github.com/prasys) in [#27](https://github.com/MoonCellar-Team/Glassline/pull/27)).
+- **Fixed:** capping the frame rate below the display's refresh rate (such as 60 fps on a 120 Hz screen) now paces frames smoothly on Android and PC without 59–61 fps jitter or micro-stutters.
+- **Fixed:** foreground building windows in Original graphics mode no longer show reflections or highlights and again appear solid black as on the original iPad.
+- **Fixed:** display refresh rate detection in Safari and Firefox is now accurate despite 1 ms timer rounding and stops running once the game starts.
+
 ## 1.6.2 — 2026-12-13
 
 - **Browser:** the web launcher now shows the display's real refresh rate (including 120 and 144 Hz) instead of always 60 Hz, and no longer offers frame rates a browser cannot apply.

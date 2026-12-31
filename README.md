@@ -207,13 +207,38 @@ Source code, releases and the changelog: [github.com/MoonCellar-Team/Glassline](
 
 </details>
 
+<details>
+<summary><b>macOS</b></summary>
+
+- A native app for Apple Silicon and Intel Macs: `Glassline.app` in a `.dmg`, with its libraries inside.
+  The game's OpenGL ES runs over Metal (ANGLE).
+- The same launcher as on Linux and Windows, with the macOS file picker, keyboard and gamepads,
+  multiplayer, MoonCellar accounts and HD texture generation.
+
+</details>
+
+<details>
+<summary><b>iPhone and iPad</b></summary>
+
+- A native app, always in landscape, drawn at the screen's full resolution and up to 120 Hz.
+- Touch controls and tilt as on the original, with the game's own touch hints; sound and music,
+  MoonCellar accounts with cloud sync, leaderboards and multiplayer with players on the other platforms.
+- The `.ipa` is not signed: you install it by signing it with your own Apple ID (see How to play).
+
+</details>
+
 ## Known limitations
 
 - You need the **iPad** version of Mirror's Edge, 1.1.48 or newer (1.1.48 and 1.1.52 are tested).
   The iPhone version is not supported: it has no multiplayer and a phone screen layout.
-- No native macOS release yet; use the browser version on macOS. The launcher updates itself only as the
-  AppImage or the Windows zip;
-  the `.tar.gz` folder and the Android APK are updated by hand (the launcher links the release).
+- The macOS and iOS builds are not signed by an Apple developer account. macOS asks you to confirm
+  the first start (System Settings → Privacy & Security → Open Anyway); the iOS `.ipa` has to be signed
+  with your own Apple ID before it installs, and a free Apple ID's signature lasts 7 days.
+- The macOS `.dmg` needs the macOS it was built on or newer (macOS 15 for release builds), and there is
+  one per processor.
+- The launcher updates itself only as the AppImage or the Windows zip;
+  the `.tar.gz` folder, the macOS `.dmg`, the iOS `.ipa` and the Android APK are updated by hand (the
+  launcher links the release).
 - Enhanced graphics and effects need OpenGL ES 3.0; on older drivers they are switched off.
   HD texture generation needs a Vulkan GPU and up to 3 GB of disk space, takes half an hour or more and
   runs on PC only.
@@ -240,6 +265,12 @@ Source code, releases and the changelog: [github.com/MoonCellar-Team/Glassline](
    - Windows: `glassline-windows-x64-<version>.zip` — unpack it and run `Glassline.exe`.
      Windows 10 or 11, 64-bit.
    - Android: `glassline-android-<version>.apk` — Android 9 or newer, ARM.
+   - macOS: `glassline-macos-arm64-<version>.dmg` (Apple Silicon) or `glassline-macos-x86_64-<version>.dmg`
+     (Intel) — open it and drag Glassline to Applications. macOS 15 or newer. The first start is
+     blocked: allow it in System Settings → Privacy & Security → Open Anyway.
+   - iPhone and iPad: `glassline-ios-<version>.ipa` — iOS 15 or newer. Install it with a tool that signs
+     it with your Apple ID (AltStore, Sideloadly, or Xcode), then copy your game `.ipa` into Glassline's
+     folder in the Files app.
    - Steam Deck: in Desktop Mode add the AppImage to Steam with "Add a Non-Steam Game…", then start
      it from Game Mode.
 3. **Start it.** On the launcher's **Game** tab choose your `.ipa` with **Browse…**. Desktop builds also
@@ -265,7 +296,8 @@ Source code, releases and the changelog: [github.com/MoonCellar-Team/Glassline](
 5. **Your data** — settings, saves, skins, levels, logs:
    - Linux: `~/.local/share/mirrors-edge` (or `$XDG_DATA_HOME/mirrors-edge`);
    - Windows: `%APPDATA%\mirrors-edge`;
-   - Android: the app's own storage;
+   - macOS: `~/.local/share/mirrors-edge`;
+   - Android and iOS: the app's own storage (on iOS, Glassline's folder in the Files app);
    - Browser: this site's storage in the browser profile; sign in for cloud sync.
 
    The log of the last run is `medecomp.log` in that folder (on Linux also the one before —
@@ -295,6 +327,8 @@ Targets:
 ./build.sh windows    # build/release/: Windows zip — cross-compiled, needs clang, CMake, Python 3
 ./build.sh android    # build/release/: APK — downloads its own JDK, Android SDK, NDK and Gradle
 ./build.sh web        # build/release/web and a zip: the browser version — needs emsdk, meson, ninja
+./build.sh mac        # build/release/: macOS .dmg — on a Mac, needs Xcode's tools and Homebrew
+./build.sh ios        # build/release/: iOS .ipa, unsigned — on a Mac, needs Xcode
 ./build.sh all 1.0    # all three, with a version number in the names
 ./run.sh              # run the Linux build (./run.sh windows — under wine)
 ./run.sh android-emulator  # start the emulator, install a compatible APK and launch Glassline
@@ -323,6 +357,28 @@ pinned sources. Try it locally with `./run.sh web` (the page needs the `Cross-Or
 `Cross-Origin-Embedder-Policy` headers, which this server sends) and open http://localhost:8090/. The game copy
 you choose stays in the browser's storage. It runs in a recent Chrome, Edge, Firefox or Safari 17 and newer;
 WebKitGTK browsers (GNOME Web) lack WebAssembly threads, OPFS and WebGL in workers, and the page says so.
+
+The macOS and iOS builds are made on a Mac. For macOS, install Xcode's command line tools and the
+libraries, then build; the `.dmg` is for that Mac's processor and its macOS or newer:
+
+```sh
+brew install cmake pkg-config sdl2 openal-soft cairo freetype fontconfig curl qrencode
+./build.sh mac        # Glassline.app in build/mac, the .dmg in build/release
+```
+
+`mac/build.sh` downloads ANGLE (OpenGL ES over Metal) as a pinned MacPorts archive, and `mac/bundle.py`
+copies the libraries into `Glassline.app` and signs it ad hoc. For iOS, install Xcode; `ios/deps.sh`
+builds the libraries (SDL2, OpenAL Soft, FFmpeg, curl, cairo and the rest) from pinned sources:
+
+```sh
+brew install cmake pkg-config meson ninja gperf
+./build.sh ios                         # the unsigned .ipa in build/release
+ios/build.sh simulator-arm64           # or simulator-x86_64: build/ios-<target>/medecomp.app
+```
+
+The libraries' folder must have no spaces in its path: set `MEDECOMP_IOS_DIR` if the checkout's has.
+To run on your own iPhone, sign `medecomp.app` with your development certificate (Xcode issues one for
+a free Apple ID) and install it with `xcrun devicectl device install app`.
 
 For development, a build against your system's libraries (Debian or Ubuntu package names are in
 `port/src/*/apt.txt`, plus clang, CMake and Python 3):
